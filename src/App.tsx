@@ -1,3 +1,4 @@
+
 import React, { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
@@ -36,6 +37,10 @@ interface PushTapPayload {
   body?: string;
 }
 
+interface NativePushListener {
+  remove: () => void | Promise<void>;
+}
+
 const ScrollToTopOnRouteChange: React.FC = () => {
   const { pathname } = useLocation();
 
@@ -49,13 +54,15 @@ const ScrollToTopOnRouteChange: React.FC = () => {
 /**
  * Receives notification taps from the Android NativePush bridge.
  *
- * The native plugin retains launch intents until this listener is ready, so
- * this also handles taps that start Trendit from a fully closed state.
+ * Supports both synchronous and asynchronous listener registration.
+ * The native plugin retains launch intents until this listener is ready,
+ * including notification taps that start Trendit from a closed state.
  */
 const AppRoutes: React.FC = () => {
   const { firebaseUser, loading } = useAuth();
   const navigate = useNavigate();
-  const [pendingPushAction, setPendingPushAction] = useState<PushTapPayload | null>(null);
+  const [pendingPushAction, setPendingPushAction] =
+    useState<PushTapPayload | null>(null);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -64,32 +71,50 @@ const AppRoutes: React.FC = () => {
     if (!nativePush?.addListener) return;
 
     let active = true;
-    let listenerHandle: { remove: () => Promise<void> } | undefined;
+    let listenerHandle: NativePushListener | undefined;
 
-    nativePush
-      .addListener('notificationAction', (payload: PushTapPayload) => {
-        if (!active || !payload || typeof payload !== 'object') return;
-        setPendingPushAction(payload);
-      })
-      .then((handle: { remove: () => Promise<void> }) => {
-        if (!active) {
-          void handle.remove();
-          return;
-        }
-        listenerHandle = handle;
-      })
-      .catch((error: unknown) => {
-        console.warn('Could not attach Android notification-tap listener:', error);
-      });
+    try {
+      Promise.resolve(
+        nativePush.addListener(
+          'notificationAction',
+          (payload: PushTapPayload) => {
+            if (!active || !payload || typeof payload !== 'object') return;
+            setPendingPushAction(payload);
+          },
+        ),
+      )
+        .then((handle: NativePushListener) => {
+          if (!active) {
+            void handle.remove();
+            return;
+          }
+
+          listenerHandle = handle;
+        })
+        .catch((error: unknown) => {
+          console.warn(
+            'Could not attach Android notification-tap listener:',
+            error,
+          );
+        });
+    } catch (error) {
+      console.warn(
+        'Could not register Android notification-tap listener:',
+        error,
+      );
+    }
 
     return () => {
       active = false;
-      if (listenerHandle) void listenerHandle.remove();
+
+      if (listenerHandle) {
+        void listenerHandle.remove();
+      }
     };
   }, []);
 
-  // Wait for Firebase authentication before navigating. This preserves a
-  // notification tap received while the app is starting or showing login.
+  // Wait for Firebase authentication before navigating.
+  // This preserves notification taps received during app startup or login.
   useEffect(() => {
     if (loading || !firebaseUser || !pendingPushAction) return;
 
@@ -103,14 +128,19 @@ const AppRoutes: React.FC = () => {
     if (postId) {
       destination = `/post/${encodeURIComponent(postId)}`;
     } else if (type === 'dm' || type === 'call') {
-      if (senderUid) destination = `/messages/${encodeURIComponent(senderUid)}`;
+      if (senderUid) {
+        destination = `/messages/${encodeURIComponent(senderUid)}`;
+      }
     } else if (senderUid) {
       // Follow and unfollow notifications, plus other actor-only events.
       destination = `/profile/${encodeURIComponent(senderUid)}`;
     }
 
     setPendingPushAction(null);
-    if (destination) navigate(destination);
+
+    if (destination) {
+      navigate(destination);
+    }
   }, [firebaseUser, loading, navigate, pendingPushAction]);
 
   if (loading) {
@@ -123,9 +153,11 @@ const AppRoutes: React.FC = () => {
             className="w-16 h-16 rounded-3xl shadow-lg object-cover"
           />
         </div>
+
         <div className="font-display text-2xl font-extrabold tracking-tight bg-gradient-to-r from-violet-600 via-fuchsia-500 to-coral-500 bg-clip-text text-transparent">
           Trendit
         </div>
+
         <div className="mt-4 flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
           <Loader2 className="w-4 h-4 animate-spin text-violet-500" />
           <span>Connecting to Trendit...</span>
@@ -146,6 +178,7 @@ const AppRoutes: React.FC = () => {
     <SocialDataProvider>
       <CallProvider>
         <ScrollToTopOnRouteChange />
+
         <Routes>
           <Route element={<AppShell />}>
             <Route path="/" element={<FeedPage />} />
