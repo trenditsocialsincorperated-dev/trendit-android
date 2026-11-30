@@ -1,3 +1,4 @@
+
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Compass, Sparkles } from 'lucide-react';
@@ -6,27 +7,44 @@ import { useSocialData } from '@/contexts/SocialDataContext';
 import { StoriesBar } from '@/components/feed/StoriesBar';
 import { PostComposer } from '@/components/feed/PostComposer';
 import { PostCard } from '@/components/feed/PostCard';
+import { rankForYouFeed } from '@/services/feedRecommendationService';
 
 export const FeedPage: React.FC = () => {
   const navigate = useNavigate();
-  const { userProfile, followingIds } = useAuth();
+  const {
+    userProfile,
+    followingIds,
+    bookmarkedIds,
+  } = useAuth();
+
   const { posts, postsLoading } = useSocialData();
   const [feedTab, setFeedTab] = useState<'foryou' | 'following'>('foryou');
 
   const visiblePosts = useMemo(() => {
+    const uid = userProfile?.uid || '';
+
     if (feedTab === 'following') {
-      const uid = userProfile?.uid || '';
-      return posts.filter((p) => p.uid === uid || followingIds.includes(p.uid));
+      return posts.filter(
+        (post) => post.uid === uid || followingIds.includes(post.uid)
+      );
     }
-    return posts;
-  }, [posts, feedTab, followingIds, userProfile?.uid]);
+
+    return rankForYouFeed(posts, {
+      currentUid: uid,
+      followingIds,
+      preferences: {
+        bookmarkedPostIds: bookmarkedIds,
+        likedPostIds: posts
+          .filter((post) => post.likedBy?.includes(uid))
+          .map((post) => post.id),
+      },
+    });
+  }, [posts, feedTab, followingIds, userProfile?.uid, bookmarkedIds]);
 
   return (
     <div className="space-y-4">
-      {/* Stories Carousel */}
       <StoriesBar />
 
-      {/* Feed Filter Control */}
       <div className="bg-white dark:bg-[#11141D] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl p-1.5 flex items-center gap-1">
         <button
           type="button"
@@ -39,6 +57,7 @@ export const FeedPage: React.FC = () => {
         >
           For You
         </button>
+
         <button
           type="button"
           onClick={() => setFeedTab('following')}
@@ -52,10 +71,8 @@ export const FeedPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Inline Post Composer */}
       <PostComposer />
 
-      {/* Feed Stream */}
       {postsLoading ? (
         <div className="space-y-4">
           {[1, 2, 3].map((i) => (
@@ -84,16 +101,19 @@ export const FeedPage: React.FC = () => {
               <Sparkles className="w-6 h-6" />
             )}
           </div>
+
           <h3 className="text-base font-bold text-slate-900 dark:text-white">
             {feedTab === 'following'
               ? 'Your Following feed is quiet'
               : 'Be the first to start a conversation'}
           </h3>
+
           <p className="text-sm text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
             {feedTab === 'following'
               ? 'Follow creators and friends on Trendit to see their latest posts, polls, and media right here.'
               : 'Share a thought, photo, video, or poll above to kick off the feed.'}
           </p>
+
           {feedTab === 'following' && (
             <button
               type="button"
