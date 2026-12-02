@@ -10,9 +10,7 @@ import { StoriesBar } from '@/components/feed/StoriesBar';
 import { PostComposer } from '@/components/feed/PostComposer';
 import { PostCard } from '@/components/feed/PostCard';
 
-import {
-  rankForYouFeed,
-} from '@/services/feedRecommendationService';
+import { rankForYouFeed } from '@/services/feedRecommendationService';
 
 import {
   fetchRecentFeedEvents,
@@ -102,6 +100,7 @@ export const FeedPage: React.FC = () => {
     <div className="space-y-4">
       <StoriesBar />
 
+      {/* FEED TABS */}
       <div className="bg-white dark:bg-[#11141D] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl p-1.5 flex items-center gap-1">
         <button
           type="button"
@@ -130,6 +129,7 @@ export const FeedPage: React.FC = () => {
 
       <PostComposer />
 
+      {/* LOADING STATE */}
       {postsLoading ? (
         <div className="space-y-4">
           {[1, 2, 3].map((i) => (
@@ -139,6 +139,7 @@ export const FeedPage: React.FC = () => {
             >
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 rounded-full bg-slate-200 dark:bg-slate-800" />
+
                 <div className="space-y-2 flex-1">
                   <div className="h-3.5 w-36 rounded bg-slate-200 dark:bg-slate-800" />
                   <div className="h-3 w-24 rounded bg-slate-200 dark:bg-slate-800" />
@@ -148,9 +149,11 @@ export const FeedPage: React.FC = () => {
               <div className="h-4 w-4/5 rounded bg-slate-200 dark:bg-slate-800" />
               <div className="h-4 w-2/3 rounded bg-slate-200 dark:bg-slate-800" />
             </div>
-          </div>
+          ))}
         </div>
       ) : visiblePosts.length === 0 ? (
+
+        /* EMPTY STATE */
         <div className="bg-white dark:bg-[#11141D] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl p-10 text-center space-y-3">
           <div className="w-12 h-12 rounded-2xl bg-violet-500/10 text-violet-600 dark:text-violet-400 flex items-center justify-center mx-auto">
             {feedTab === 'following' ? (
@@ -182,7 +185,10 @@ export const FeedPage: React.FC = () => {
             </button>
           )}
         </div>
+
       ) : (
+
+        /* PERSONALIZED POSTS */
         <div className="space-y-3.5">
           {visiblePosts.map((post) => (
             <PostCard key={post.id} post={post} />
