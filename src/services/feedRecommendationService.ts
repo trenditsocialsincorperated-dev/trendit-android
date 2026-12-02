@@ -1,6 +1,7 @@
 
 import type { Post } from '@/types';
 import { toMillisSafe } from '@/utils/formatters';
+import type { FeedBehaviorEvent } from '@/services/feedEventService';
 
 export interface FeedPreferences {
   interests?: string[];
@@ -15,7 +16,14 @@ export interface FeedRankingOptions {
   currentUid: string;
   followingIds?: string[];
   preferences?: FeedPreferences;
+  behaviorEvents?: FeedBehaviorEvent[];
   limit?: number;
+}
+
+interface RankingEntry {
+  post: Post;
+  score: number;
+  timestamp: number;
 }
 
 const normalize = (value: string): string =>
@@ -42,7 +50,6 @@ function calculateFreshness(createdAt: Post['createdAt']): number {
     (Date.now() - timestamp) / (1000 * 60 * 60)
   );
 
-  // Newer posts receive a stronger boost.
   return 20 * Math.exp(-ageHours / 48);
 }
 
@@ -74,7 +81,6 @@ function calculateInterestScore(
       continue;
     }
 
-    // Allow a match when an interest is a phrase.
     if (
       [...postKeywords].some(
         (word) => word.includes(keyword) || keyword.includes(word)
@@ -87,9 +93,157 @@ function calculateInterestScore(
   return Math.min(score, 45);
 }
 
+interface LearnedPreferences {
+  creators: Map<string, number>;
+  topics: Map<string, number>;
+  posts: Map<string, number>;
+}
+
 /**
- * Produces a personalized ranking of the available posts.
- * This function does not modify the original posts array.
+ * Converts interaction history into creator, topic and
+ * individual post preference scores.
+ */
+function learnFromEvents(
+  events: FeedBehaviorEvent[],
+  posts: Post[]
+): LearnedPreferences {
+  const creators = new Map<string, number>();
+  const topics = new Map<string, number>();
+  const postScores = new Map<string, number>();
+
+  const postsById = new Map(
+    posts.map((post) => [post.id, post])
+  );
+
+  const addScore = (
+    map: Map<string, number>,
+    key: string,
+    value: number
+  ) => {
+    if (!key || !Number.isFinite(value)) return;
+
+    map.set(key, (map.get(key) || 0) + value);
+  };
+
+  for (const event of events) {
+    const post = postsById.get(event.postId);
+
+    const timestamp = toMillisSafe(event.createdAt);
+
+    // Older behaviour gradually becomes less influential.
+    const ageDays = timestamp
+      ? Math.max(0, (Date.now() - timestamp) / 86400000)
+      : 0;
+
+    const recencyMultiplier = Math.exp(-ageDays / 45);
+
+    let creatorWeight = 0;
+    let topicWeight = 0;
+    let postWeight = 0;
+
+    switch (event.eventType) {
+      case 'like':
+        creatorWeight = 4;
+        topicWeight = 3;
+        postWeight = 5;
+        break;
+
+      case 'unlike':
+        creatorWeight = -2;
+        topicWeight = -2;
+        postWeight = -8;
+        break;
+
+      case 'bookmark':
+        creatorWeight = 6;
+        topicWeight = 5;
+        postWeight = 9;
+        break;
+
+      case 'unbookmark':
+        creatorWeight = -3;
+        topicWeight = -2;
+        postWeight = -6;
+        break;
+
+      case 'share':
+        creatorWeight = 5;
+        topicWeight = 4;
+        postWeight = 7;
+        break;
+
+      case 'video_watch': {
+        const duration = event.watchDurationMs || 0;
+        const completion = event.completionPercent || 0;
+
+        const watchStrength = Math.min(
+          1,
+          duration / 30000
+        );
+
+        const completionStrength = Math.min(
+          1,
+          completion / 100
+        );
+
+        creatorWeight = 2 + watchStrength * 2;
+        topicWeight = 2 + completionStrength * 3;
+        postWeight = 2 + watchStrength * 4 + completionStrength * 3;
+        break;
+      }
+
+      case 'video_complete':
+        creatorWeight = 5;
+        topicWeight = 7;
+        postWeight = 10;
+        break;
+
+      case 'video_skip':
+        creatorWeight = -3;
+        topicWeight = -4;
+        postWeight = -7;
+        break;
+    }
+
+    creatorWeight *= recencyMultiplier;
+    topicWeight *= recencyMultiplier;
+    postWeight *= recencyMultiplier;
+
+    addScore(creators, event.creatorUid, creatorWeight);
+    addScore(postScores, event.postId, postWeight);
+
+    // Learn topics from the original post when available.
+    if (post) {
+      for (const keyword of getPostKeywords(post)) {
+        addScore(topics, keyword, topicWeight);
+      }
+    }
+  }
+
+  // Bound accumulated history so one creator or topic
+  // cannot permanently dominate the entire feed.
+  for (const [key, value] of creators) {
+    creators.set(key, Math.max(-30, Math.min(45, value)));
+  }
+
+  for (const [key, value] of topics) {
+    topics.set(key, Math.max(-25, Math.min(45, value)));
+  }
+
+  for (const [key, value] of postScores) {
+    postScores.set(key, Math.max(-20, Math.min(30, value)));
+  }
+
+  return {
+    creators,
+    topics,
+    posts: postScores,
+  };
+}
+
+/**
+ * Produces a personalized ranking without modifying
+ * the original posts array.
  */
 export function rankForYouFeed(
   posts: Post[],
@@ -99,6 +253,7 @@ export function rankForYouFeed(
     currentUid,
     followingIds = [],
     preferences = {},
+    behaviorEvents = [],
     limit,
   } = options;
 
@@ -111,10 +266,11 @@ export function rankForYouFeed(
 
   const interests = (preferences.interests || []).map(normalize);
 
-  const ranked = posts
+  const learned = learnFromEvents(behaviorEvents, posts);
+
+  const ranked: RankingEntry[] = posts
     .filter((post) => {
       if (!post.id || !post.uid) return false;
-      if (post.id === '') return false;
       if (hiddenPosts.has(post.id)) return false;
       if (hiddenCreators.has(post.uid)) return false;
 
@@ -125,26 +281,41 @@ export function rankForYouFeed(
 
       let score = 0;
 
-      // Strong signals of existing creator preference.
+      // Existing creator preferences.
       if (followed.has(post.uid)) score += 18;
       if (preferredCreators.has(post.uid)) score += 28;
 
-      // Strong signals of content preference.
+      // Existing content preferences.
       score += calculateInterestScore(keywords, interests);
 
       if (likedPosts.has(post.id)) score += 12;
       if (bookmarkedPosts.has(post.id)) score += 20;
 
-      // Existing post engagement and freshness.
+      // Learned creator preference.
+      score += learned.creators.get(post.uid) || 0;
+
+      // Learned individual post preference.
+      score += learned.posts.get(post.id) || 0;
+
+      // Learned topic preference.
+      let topicScore = 0;
+
+      for (const keyword of keywords) {
+        topicScore += learned.topics.get(keyword) || 0;
+      }
+
+      score += Math.max(-20, Math.min(30, topicScore));
+
+      // Engagement and freshness.
       score += calculateEngagement(post);
       score += calculateFreshness(post.createdAt);
 
-      // Give new creators a modest discovery opportunity.
+      // Discovery opportunity.
       if (!followed.has(post.uid) && post.uid !== currentUid) {
         score += 4;
       }
 
-      // Keep the user's own posts visible without dominating the feed.
+      // Avoid allowing personal posts to dominate.
       if (post.uid === currentUid) {
         score -= 8;
       }
