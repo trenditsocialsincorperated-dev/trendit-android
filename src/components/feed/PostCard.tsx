@@ -16,6 +16,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useSocialData } from '@/contexts/SocialDataContext';
 import { useToast } from '@/contexts/ToastContext';
 import { UserAvatar } from '@/components/ui/UserAvatar';
+import { useCachedMediaUrl } from '@/hooks/useCachedMediaUrl';
 
 import {
   deleteOwnPost,
