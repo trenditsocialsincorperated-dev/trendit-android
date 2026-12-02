@@ -1,16 +1,27 @@
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Compass, Sparkles } from 'lucide-react';
+
 import { useAuth } from '@/contexts/AuthContext';
 import { useSocialData } from '@/contexts/SocialDataContext';
+
 import { StoriesBar } from '@/components/feed/StoriesBar';
 import { PostComposer } from '@/components/feed/PostComposer';
 import { PostCard } from '@/components/feed/PostCard';
-import { rankForYouFeed } from '@/services/feedRecommendationService';
+
+import {
+  rankForYouFeed,
+} from '@/services/feedRecommendationService';
+
+import {
+  fetchRecentFeedEvents,
+  type FeedBehaviorEvent,
+} from '@/services/feedEventService';
 
 export const FeedPage: React.FC = () => {
   const navigate = useNavigate();
+
   const {
     userProfile,
     followingIds,
@@ -18,11 +29,49 @@ export const FeedPage: React.FC = () => {
   } = useAuth();
 
   const { posts, postsLoading } = useSocialData();
+
   const [feedTab, setFeedTab] = useState<'foryou' | 'following'>('foryou');
 
-  const visiblePosts = useMemo(() => {
-    const uid = userProfile?.uid || '';
+  const [behaviorEvents, setBehaviorEvents] = useState<
+    FeedBehaviorEvent[]
+  >([]);
 
+  const uid = userProfile?.uid || '';
+
+  // ==========================================
+  // LOAD PERSONALIZED FEED HISTORY
+  // ==========================================
+
+  useEffect(() => {
+    let active = true;
+
+    if (!uid) {
+      setBehaviorEvents([]);
+      return;
+    }
+
+    setBehaviorEvents([]);
+
+    const loadEvents = async () => {
+      const events = await fetchRecentFeedEvents(uid);
+
+      if (active) {
+        setBehaviorEvents(events);
+      }
+    };
+
+    void loadEvents();
+
+    return () => {
+      active = false;
+    };
+  }, [uid]);
+
+  // ==========================================
+  // RANK POSTS
+  // ==========================================
+
+  const visiblePosts = useMemo(() => {
     if (feedTab === 'following') {
       return posts.filter(
         (post) => post.uid === uid || followingIds.includes(post.uid)
@@ -32,6 +81,7 @@ export const FeedPage: React.FC = () => {
     return rankForYouFeed(posts, {
       currentUid: uid,
       followingIds,
+      behaviorEvents,
       preferences: {
         bookmarkedPostIds: bookmarkedIds,
         likedPostIds: posts
@@ -39,7 +89,14 @@ export const FeedPage: React.FC = () => {
           .map((post) => post.id),
       },
     });
-  }, [posts, feedTab, followingIds, userProfile?.uid, bookmarkedIds]);
+  }, [
+    posts,
+    feedTab,
+    followingIds,
+    uid,
+    bookmarkedIds,
+    behaviorEvents,
+  ]);
 
   return (
     <div className="space-y-4">
@@ -87,10 +144,11 @@ export const FeedPage: React.FC = () => {
                   <div className="h-3 w-24 rounded bg-slate-200 dark:bg-slate-800" />
                 </div>
               </div>
+
               <div className="h-4 w-4/5 rounded bg-slate-200 dark:bg-slate-800" />
               <div className="h-4 w-2/3 rounded bg-slate-200 dark:bg-slate-800" />
             </div>
-          ))}
+          </div>
         </div>
       ) : visiblePosts.length === 0 ? (
         <div className="bg-white dark:bg-[#11141D] border border-slate-200/80 dark:border-slate-800/80 rounded-2xl p-10 text-center space-y-3">
