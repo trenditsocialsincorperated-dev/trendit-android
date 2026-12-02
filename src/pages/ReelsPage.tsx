@@ -1,6 +1,6 @@
-
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Capacitor } from '@capacitor/core';
 import {
   Heart,
   MessageCircle,
@@ -9,6 +9,7 @@ import {
   VolumeX,
   Clapperboard,
   Plus,
+  Download,
 } from 'lucide-react';
 
 import { useAuth } from '@/contexts/AuthContext';
@@ -20,6 +21,7 @@ import { useCachedMediaUrl } from '@/hooks/useCachedMediaUrl';
 
 import { toggleLikeOnPost } from '@/services/postService';
 import { toggleFollowUser } from '@/services/userService';
+import { saveMediaToTrenditGallery } from '@/services/gallerySaveService';
 
 import {
   formatCompactNumber,
@@ -51,7 +53,6 @@ const CachedReelMedia: React.FC<CachedReelMediaProps> = ({
 
   return (
     <>
-      {/* Cached Media Background */}
       <div className="absolute inset-0 flex items-center justify-center bg-black">
         {reel.mediaType === 'video' ? (
           <video
@@ -84,7 +85,6 @@ const CachedReelMedia: React.FC<CachedReelMediaProps> = ({
         )}
       </div>
 
-      {/* Top Audio Mute Control */}
       {reel.mediaType === 'video' && (
         <div className="absolute top-0 right-0 z-20 p-4">
           <button
@@ -113,13 +113,14 @@ export const ReelsPage: React.FC = () => {
   const { showToast } = useToast();
 
   const [muted, setMuted] = useState(true);
+  const [savingReelId, setSavingReelId] = useState<string | null>(null);
+
+  const canSaveToGallery = Capacitor.isNativePlatform();
 
   // Prioritize video posts, followed by visual image posts.
   const reelPosts = useMemo(() => {
     const videos = posts.filter(
-      (post) =>
-        post.mediaUrl &&
-        post.mediaType === 'video'
+      (post) => post.mediaUrl && post.mediaType === 'video'
     );
 
     const images = posts.filter(
@@ -163,6 +164,37 @@ export const ReelsPage: React.FC = () => {
   };
 
   // ==========================================
+  // SAVE TO TRENDIT GALLERY
+  // ==========================================
+
+  const handleSaveReel = async (reel: Post) => {
+    if (!reel.mediaUrl || savingReelId) return;
+
+    setSavingReelId(reel.id);
+
+    try {
+      const mediaType = reel.mediaType === 'video' ? 'video' : 'image';
+
+      await saveMediaToTrenditGallery(
+        reel.mediaUrl,
+        mediaType,
+        `trendit_reel_${reel.id}`
+      );
+
+      showToast('Saved to your Trendit album!', 'success');
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Could not save this Reel to your gallery.';
+
+      showToast(message, 'error');
+    } finally {
+      setSavingReelId(null);
+    }
+  };
+
+  // ==========================================
   // EMPTY STATE
   // ==========================================
 
@@ -199,8 +231,6 @@ export const ReelsPage: React.FC = () => {
 
   return (
     <div className="max-w-[440px] mx-auto space-y-6 pb-8">
-
-      {/* PAGE HEADER */}
       <div className="flex items-center justify-between px-1">
         <div>
           <h1 className="font-display text-xl font-bold text-slate-900 dark:text-white">
@@ -222,7 +252,6 @@ export const ReelsPage: React.FC = () => {
         </button>
       </div>
 
-      {/* REELS STREAM */}
       <div className="space-y-6">
         {reelPosts.map((reel) => {
           const liked = Boolean(
@@ -232,13 +261,13 @@ export const ReelsPage: React.FC = () => {
 
           const isSelf = reel.uid === userProfile?.uid;
           const following = isFollowingUser(reel.uid);
+          const isSaving = savingReelId === reel.id;
 
           return (
             <article
               key={reel.id}
               className="relative aspect-[9/15] max-h-[76vh] w-full rounded-3xl overflow-hidden bg-slate-950 border border-slate-200/50 dark:border-slate-800 shadow-xl flex flex-col justify-between"
             >
-              {/* CACHED MEDIA */}
               <CachedReelMedia
                 reel={reel}
                 muted={muted}
@@ -247,13 +276,9 @@ export const ReelsPage: React.FC = () => {
                 }
               />
 
-              {/* BOTTOM SCRIM + CREATOR INFO + ACTIONS */}
               <div className="absolute inset-x-0 bottom-0 z-10 p-5 pt-16 bg-gradient-to-t from-black/90 via-black/50 to-transparent flex items-end justify-between gap-4">
-
-                {/* CREATOR INFORMATION */}
                 <div className="min-w-0 flex-1 space-y-2">
                   <div className="flex items-center gap-2.5">
-
                     <UserAvatar
                       src={reel.userPhotoURL}
                       name={reel.displayName}
@@ -312,7 +337,6 @@ export const ReelsPage: React.FC = () => {
                     )}
                   </div>
 
-                  {/* REEL CAPTION */}
                   {reel.text && (
                     <p className="text-sm text-white/95 line-clamp-3 leading-snug">
                       {reel.text}
@@ -320,10 +344,7 @@ export const ReelsPage: React.FC = () => {
                   )}
                 </div>
 
-                {/* RIGHT ACTION RAIL */}
                 <div className="flex flex-col items-center gap-3 shrink-0">
-
-                  {/* LIKE */}
                   <button
                     type="button"
                     onClick={() =>
@@ -352,12 +373,9 @@ export const ReelsPage: React.FC = () => {
                     </span>
                   </button>
 
-                  {/* COMMENTS */}
                   <button
                     type="button"
-                    onClick={() =>
-                      navigate(`/post/${reel.id}`)
-                    }
+                    onClick={() => navigate(`/post/${reel.id}`)}
                     aria-label="View comments"
                     className="flex flex-col items-center gap-1 text-white"
                   >
@@ -370,7 +388,28 @@ export const ReelsPage: React.FC = () => {
                     </span>
                   </button>
 
-                  {/* SHARE */}
+                  {canSaveToGallery && (
+                    <button
+                      type="button"
+                      onClick={() => handleSaveReel(reel)}
+                      disabled={Boolean(savingReelId)}
+                      aria-label="Save Reel to Trendit album"
+                      title="Save to Trendit"
+                      className="flex flex-col items-center gap-1 text-white disabled:opacity-60"
+                    >
+                      <span className="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md flex items-center justify-center">
+                        {isSaving ? (
+                          <span className="w-5 h-5 rounded-full border-2 border-white/40 border-t-white animate-spin" />
+                        ) : (
+                          <Download className="w-5 h-5" />
+                        )}
+                      </span>
+                      <span className="text-xs font-semibold">
+                        {isSaving ? 'Saving' : 'Save'}
+                      </span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() =>
