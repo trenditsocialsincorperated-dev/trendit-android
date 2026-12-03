@@ -15,6 +15,7 @@ import { getUserProfile, checkIsFollowing } from './userService';
 import { sendSocialNotification } from './notificationService';
 import type { CallType, DmMessage, DmThreadSummary, MediaType, UserProfile } from '@/types';
 import { dmThreadId, toMillisSafe } from '@/utils/formatters';
+import { archiveThreadMessages } from '@/services/trenditStorageService';
 
 export function subscribeToDmInbox(
   currentUid: string,
@@ -83,6 +84,11 @@ export function subscribeToThreadMessages(
           durationSec: d.durationSec,
           createdAt: d.createdAt || null,
         });
+      });
+      // Keep an encrypted on-device snapshot for Trendit's local backup system.
+      // Firebase remains the live sync source in this first storage milestone.
+      archiveThreadMessages(threadId, msgs).catch((error) => {
+        console.warn('Trendit encrypted local message archive failed:', error);
       });
       onUpdate(msgs);
     },

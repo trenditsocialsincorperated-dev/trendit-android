@@ -12,6 +12,10 @@ import {
   Pencil,
   Sun,
   UserCheck,
+  ShieldCheck,
+  HardDriveDownload,
+  RefreshCw,
+  FolderOpen,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -28,6 +32,13 @@ import {
 import { openLiveSupportChat } from '@/services/supportService';
 import { updateUserProfileData } from '@/services/userService';
 import type { PushDiagnosticState, UserPreferences } from '@/types';
+import {
+  createTrenditBackup,
+  initializeTrenditStorage,
+  isTrenditNativeStorageAvailable,
+  updateTrenditBackupSettings,
+  type TrenditBackupStatus,
+} from '@/services/trenditStorageService';
 
 export const SettingsPage: React.FC = () => {
   const { firebaseUser, userProfile, signOut } = useAuth();
@@ -41,6 +52,9 @@ export const SettingsPage: React.FC = () => {
   const [mediaVerified, setMediaVerified] = useState<boolean | null>(null);
   const [pushDiag, setPushDiag] = useState<PushDiagnosticState | null>(null);
   const [savingPrefKey, setSavingPrefKey] = useState<string | null>(null);
+  const [backupStatus, setBackupStatus] = useState<TrenditBackupStatus | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const nativeStorageAvailable = isTrenditNativeStorageAvailable();
 
   const prefs: Required<UserPreferences> = {
     notifyLikes: userProfile?.preferences?.notifyLikes ?? true,
@@ -58,6 +72,49 @@ export const SettingsPage: React.FC = () => {
   useEffect(() => {
     refreshDiagnostics();
   }, [refreshDiagnostics]);
+
+  useEffect(() => {
+    if (!nativeStorageAvailable) return;
+    initializeTrenditStorage()
+      .then(setBackupStatus)
+      .catch((error) => {
+        console.warn('Trendit storage initialisation failed:', error);
+        showToast('Could not initialise encrypted local storage.', 'error');
+      });
+  }, [nativeStorageAvailable, showToast]);
+
+  const handleBackupSettingChange = async (enabled: boolean, intervalDays: number) => {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    try {
+      const status = await updateTrenditBackupSettings(enabled, intervalDays);
+      setBackupStatus(status);
+      showToast(
+        enabled
+          ? `Automatic encrypted backups set to every ${intervalDays === 1 ? '24 hours' : `${intervalDays} days`}.`
+          : 'Automatic backups paused. Existing backups are kept.',
+        'success'
+      );
+    } catch (error: any) {
+      showToast(error?.message || 'Could not update backup settings.', 'error');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const handleCreateBackup = async () => {
+    if (backupBusy) return;
+    setBackupBusy(true);
+    try {
+      const status = await createTrenditBackup();
+      setBackupStatus(status);
+      showToast('Encrypted Trendit backup created successfully.', 'success');
+    } catch (error: any) {
+      showToast(error?.message || 'Could not create encrypted backup.', 'error');
+    } finally {
+      setBackupBusy(false);
+    }
+  };
 
   const handleTogglePreference = async (key: keyof UserPreferences) => {
     if (!userProfile || savingPrefKey) return;
@@ -260,6 +317,99 @@ export const SettingsPage: React.FC = () => {
           </button>
         </div>
       </section>
+
+      {/* Encrypted Local Storage & Backups */}
+      {nativeStorageAvailable && (
+        <section className="rounded-3xl bg-white dark:bg-[#11141D] border border-slate-200/85 dark:border-slate-800/85 p-5 shadow-xs space-y-4">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-500" />
+              <span>Encrypted Storage & Backups</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Keep a protected local archive of your Trendit conversations.
+            </p>
+          </div>
+
+          <div className="rounded-2xl bg-slate-50 dark:bg-[#0C0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-1">
+            <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <FolderOpen className="w-4 h-4 text-violet-500" />
+              Trendit storage folder
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 break-all">
+              {backupStatus?.storagePath || 'Initialising secure storage…'}
+            </p>
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">Automatic encrypted backups</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">Backups run in the background when Android allows.</div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={backupStatus?.enabled ?? true}
+              disabled={backupBusy || !backupStatus}
+              onClick={() => handleBackupSettingChange(
+                !(backupStatus?.enabled ?? true),
+                backupStatus?.intervalDays ?? 1
+              )}
+              className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
+                backupStatus?.enabled ? 'bg-violet-600' : 'bg-slate-300 dark:bg-slate-700'
+              }`}
+            >
+              <span className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                backupStatus?.enabled ? 'translate-x-5' : 'translate-x-0'
+              }`} />
+            </button>
+          </div>
+
+          <div>
+            <label htmlFor="trendit-backup-frequency" className="block text-sm font-semibold text-slate-900 dark:text-slate-100 mb-2">
+              Backup frequency
+            </label>
+            <select
+              id="trendit-backup-frequency"
+              value={String(backupStatus?.intervalDays ?? 1)}
+              disabled={backupBusy || !backupStatus?.enabled}
+              onChange={(event) => handleBackupSettingChange(true, Number(event.target.value))}
+              className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#171C29] px-3 text-sm text-slate-900 dark:text-slate-100"
+            >
+              <option value="1">Every 24 hours</option>
+              <option value="7">Every 7 days</option>
+              <option value="30">Every 30 days</option>
+              <option value="90">Every 90 days</option>
+            </select>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3 space-y-1">
+            <div className="text-xs text-slate-500 dark:text-slate-400">Last successful backup</div>
+            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {backupStatus?.lastBackupAt
+                ? new Date(backupStatus.lastBackupAt).toLocaleString()
+                : 'No backup created yet'}
+            </div>
+            {backupStatus?.lastBackupFile && (
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 break-all">{backupStatus.lastBackupFile}</div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={backupBusy || !backupStatus}
+            onClick={handleCreateBackup}
+            className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-sm font-semibold text-white flex items-center justify-center gap-2 transition-colors"
+          >
+            {backupBusy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <HardDriveDownload className="w-4 h-4" />}
+            <span>{backupBusy ? 'Working…' : 'Back Up Now'}</span>
+          </button>
+
+          <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+            Local message snapshots and backup archives are encrypted with AES-256-GCM. The key is protected by Android Keystore on this device. These first-version backups are device-bound; uninstalling Trendit or changing phones can make them unrecoverable until recovery-key support is added. This local encryption does not yet provide end-to-end encryption for messages stored in Firebase.
+          </p>
+        </section>
+      )}
 
       {/* Notifications & Audited Push Delivery */}
       <section className="rounded-3xl bg-white dark:bg-[#11141D] border border-slate-200/85 dark:border-slate-800/85 p-5 shadow-xs space-y-4">
