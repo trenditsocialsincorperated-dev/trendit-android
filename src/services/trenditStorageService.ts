@@ -153,3 +153,25 @@ export async function disconnectTrenditBackupAccount() {
   if (!isNativeAndroid()) return unavailable();
   return NativeStorage.disconnectBackupAccount();
 }
+export async function archiveThreadMessages(
+  threadId: string,
+  messages: unknown[]
+): Promise<void> {
+  if (!isNativeAndroid()) return;
+
+  const plugin = NativeStorage as TrenditStorageNativePlugin & {
+    archiveThreadMessages?: (options: {
+      threadId: string;
+      messages: unknown[];
+    }) => Promise<void>;
+  };
+
+  if (typeof plugin.archiveThreadMessages !== 'function') {
+    console.warn(
+      'Trendit native message archiving is not implemented yet.'
+    );
+    return;
+  }
+
+  await plugin.archiveThreadMessages({ threadId, messages });
+}
