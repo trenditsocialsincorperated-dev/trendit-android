@@ -1,5 +1,3 @@
-Java
-
 package com.trendit.app.storage;
 
 import android.app.Activity;
