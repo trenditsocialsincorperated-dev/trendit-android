@@ -1,3 +1,4 @@
+
 name: Build Trendit Android APK
 
 on:
@@ -18,6 +19,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Install dependencies
         run: npm install
@@ -27,6 +29,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -36,7 +39,10 @@ jobs:
       - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
 
       - name: Create Android project if missing
         run: |
@@ -241,7 +247,6 @@ jobs:
           echo "Generated launcher icons:"
           find "$RES" -path '*/mipmap-*/*ic_launcher*.png' -type f -print
 
-      # FIXED: Use the exact directory Gradle expects.
       - name: Restore stable Android debug keystore
         id: debug-keystore-cache
         uses: actions/cache@v4
@@ -295,6 +300,7 @@ jobs:
           grep -q 'android.permission.READ_MEDIA_IMAGES' android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.READ_MEDIA_VIDEO' android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.READ_MEDIA_AUDIO' android/app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.READ_MEDIA_VISUAL_USER_SELECTED' android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.POST_NOTIFICATIONS' android/app/src/main/AndroidManifest.xml
 
           test -s android/app/google-services.json
