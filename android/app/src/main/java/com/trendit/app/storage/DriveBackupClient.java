@@ -1,33 +1,30 @@
 
-package com.trendit.app.storage;
+package com.trendit.app;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
-import android.util.Log;
+import android.util.Base64;
 
-import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
-
+import com.facebook.react.bridge.ActivityEventListener;
+import com.facebook.react.bridge.ReactApplicationContext;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.Identity;
-import com.google.android.gms.auth.api.identity.SignInClient;
 import com.google.android.gms.auth.api.identity.AuthorizationClient;
-
 import com.google.android.gms.common.api.Scope;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -38,9 +35,11 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public final class DriveBackupClient {
+public final class DriveBackupClient implements ActivityEventListener {
 
-    private static final String TAG = "TrenditDriveBackup";
+    private static final String PREFS = "trendit_drive_backup";
+    private static final String KEY_ACCOUNT = "backup_account";
+    private static final String KEY_USE_MAIN = "use_main_account";
 
     private static final String DRIVE_SCOPE =
             "https://www.googleapis.com/auth/drive.appdata";
@@ -51,653 +50,588 @@ public final class DriveBackupClient {
     private static final String DRIVE_UPLOAD_API =
             "https://www.googleapis.com/upload/drive/v3/files";
 
-    private static final String PREFS =
-            "trendit_drive_backup";
+    private static final int REQUEST_AUTHORIZE = 7284;
 
-    private static final String KEY_BACKUP_EMAIL =
-            "backup_account_email";
-
-    private static final String KEY_BACKUP_TOKEN =
-            "backup_access_token";
-
-    private static final String KEY_BACKUP_EXPIRY =
-            "backup_token_expiry";
-
-    private static final String KEY_FALLBACK_EMAIL =
-            "trendit_google_registration_email";
-
-    private static final String KEY_ACCOUNT_MODE =
-            "backup_account_mode";
-
-    private static final int MODE_DEDICATED = 1;
-    private static final int MODE_FALLBACK = 2;
-
-    private static final int CONNECTION_TIMEOUT = 30000;
-    private static final int READ_TIMEOUT = 60000;
-
-    private final Context context;
+    private final ReactApplicationContext reactContext;
     private final SharedPreferences preferences;
     private final ExecutorService executor;
-
     private final AuthorizationClient authorizationClient;
 
-    public DriveBackupClient(@NonNull Context context) {
-
-        this.context = context.getApplicationContext();
-
-        this.preferences = this.context.getSharedPreferences(
-                PREFS,
-                Context.MODE_PRIVATE
-        );
-
-        this.executor = Executors.newSingleThreadExecutor();
-
-        this.authorizationClient =
-                Identity.getAuthorizationClient(this.context);
-    }
+    private Callback<String> pendingAuthorization;
+    private boolean authorizationInProgress;
+    private volatile boolean closed;
 
     public interface Callback<T> {
         void onSuccess(T result);
-        void onError(Exception error);
+        void onError(String message);
     }
 
     public static final class BackupFile {
-
         public final String id;
         public final String name;
-        public final String createdTime;
+        public final String mimeType;
+        public final String modifiedTime;
         public final long size;
 
         public BackupFile(
                 String id,
                 String name,
-                String createdTime,
+                String mimeType,
+                String modifiedTime,
                 long size
         ) {
             this.id = id;
             this.name = name;
-            this.createdTime = createdTime;
+            this.mimeType = mimeType;
+            this.modifiedTime = modifiedTime;
             this.size = size;
         }
     }
 
-    public static final class AccountInfo {
-
-        public final String email;
-        public final boolean dedicatedAccount;
-
-        public AccountInfo(
-                String email,
-                boolean dedicatedAccount
-        ) {
-            this.email = email;
-            this.dedicatedAccount = dedicatedAccount;
-        }
-    }
-
-    /**
-     * Save the Google account associated with Trendit registration.
-     *
-     * Call this after your existing Google authentication succeeds.
-     * This method does not initiate another login.
-     */
-    public void setTrenditGoogleAccount(@NonNull String email) {
-
-        preferences.edit()
-                .putString(KEY_FALLBACK_EMAIL, email)
-                .apply();
-    }
-
-    /**
-     * Set a dedicated Google backup account.
-     *
-     * The account must first be authorized through requestDriveAccess().
-     */
-    public void setDedicatedBackupAccount(@NonNull String email) {
-
-        preferences.edit()
-                .putString(KEY_BACKUP_EMAIL, email)
-                .putInt(KEY_ACCOUNT_MODE, MODE_DEDICATED)
-                .remove(KEY_BACKUP_TOKEN)
-                .remove(KEY_BACKUP_EXPIRY)
-                .apply();
-    }
-
-    /**
-     * Remove dedicated account selection.
-     * Trendit will fall back to its registration Google account.
-     */
-    public void clearDedicatedBackupAccount() {
-
-        preferences.edit()
-                .remove(KEY_BACKUP_EMAIL)
-                .remove(KEY_BACKUP_TOKEN)
-                .remove(KEY_BACKUP_EXPIRY)
-                .putInt(KEY_ACCOUNT_MODE, MODE_FALLBACK)
-                .apply();
-    }
-
-    /**
-     * Determine which Google account should be used.
-     */
-    @Nullable
-    public AccountInfo getSelectedAccount() {
-
-        int mode = preferences.getInt(
-                KEY_ACCOUNT_MODE,
-                MODE_FALLBACK
+    public DriveBackupClient(ReactApplicationContext context) {
+        this.reactContext = context;
+        this.preferences = context.getSharedPreferences(
+                PREFS,
+                Context.MODE_PRIVATE
         );
+        this.executor = Executors.newSingleThreadExecutor();
+        this.authorizationClient =
+                Identity.getAuthorizationClient(context);
 
-        if (mode == MODE_DEDICATED) {
-
-            String dedicated = preferences.getString(
-                    KEY_BACKUP_EMAIL,
-                    null
-            );
-
-            if (dedicated != null && !dedicated.trim().isEmpty()) {
-                return new AccountInfo(dedicated, true);
-            }
-        }
-
-        String fallback = preferences.getString(
-                KEY_FALLBACK_EMAIL,
-                null
-        );
-
-        if (fallback == null || fallback.trim().isEmpty()) {
-            return null;
-        }
-
-        return new AccountInfo(fallback, false);
+        context.addActivityEventListener(this);
     }
 
-    /**
-     * Request Google Drive appDataFolder permission.
-     *
-     * Must be called from an Activity.
-     */
-    public void requestDriveAccess(
-            @NonNull Activity activity,
-            @NonNull Callback<String> callback
+    // Account preference methods. Google authorization still requires
+    // the user to approve the account and requested Drive scope.
+
+    public void setDedicatedBackupAccount(String email) {
+        preferences.edit()
+                .putString(KEY_ACCOUNT, email == null ? "" : email.trim())
+                .putBoolean(KEY_USE_MAIN, false)
+                .apply();
+    }
+
+    public void setBackupAccount(String email) {
+        setDedicatedBackupAccount(email);
+    }
+
+    public void useTrenditGoogleAccount() {
+        preferences.edit()
+                .putBoolean(KEY_USE_MAIN, true)
+                .apply();
+    }
+
+    public String getBackupAccount() {
+        return preferences.getString(KEY_ACCOUNT, "");
+    }
+
+    public boolean isUsingTrenditGoogleAccount() {
+        return preferences.getBoolean(KEY_USE_MAIN, true);
+    }
+
+    // Google Drive authorization.
+
+    public synchronized void requestDriveAccess(
+            Activity activity,
+            Callback<String> callback
     ) {
+        if (closed) {
+            callback.onError("Drive client has been closed.");
+            return;
+        }
+
+        if (activity == null || activity.isFinishing()) {
+            callback.onError("A valid Android Activity is required.");
+            return;
+        }
+
+        if (authorizationInProgress) {
+            callback.onError("A Google authorization request is already running.");
+            return;
+        }
+
+        authorizationInProgress = true;
+        pendingAuthorization = callback;
 
         AuthorizationRequest request =
                 AuthorizationRequest.builder()
                         .setRequestedScopes(
-                                Collections.singletonList(
-                                        new Scope(DRIVE_SCOPE)
-                                )
+                                Collections.singletonList(new Scope(DRIVE_SCOPE))
                         )
                         .build();
 
         authorizationClient.authorize(request)
                 .addOnSuccessListener(result -> {
+                    if (result == null) {
+                        finishAuthorizationError("Google returned an empty authorization result.");
+                        return;
+                    }
 
                     if (result.hasResolution()) {
+                        launchAuthorizationResolution(activity, result);
+                    } else {
+                        String token = result.getAccessToken();
 
-                        callback.onError(
-                                new IllegalStateException(
-                                        "Google Drive authorization requires user consent. "
-                                                + "Resolve the authorization request in the Activity."
-                                )
-                        );
-
-                        return;
+                        if (token == null || token.trim().isEmpty()) {
+                            finishAuthorizationError("Google did not return a Drive access token.");
+                        } else {
+                            finishAuthorizationSuccess(token);
+                        }
                     }
-
-                    String token = result.getAccessToken();
-
-                    if (token == null || token.isEmpty()) {
-                        callback.onError(
-                                new IllegalStateException(
-                                        "Google did not return a Drive access token."
-                                )
-                        );
-                        return;
-                    }
-
-                    AccountInfo account = getSelectedAccount();
-
-                    if (account == null) {
-                        callback.onError(
-                                new IllegalStateException(
-                                        "No eligible Google backup account is configured."
-                                )
-                        );
-                        return;
-                    }
-
-                    // Tokens are deliberately not persisted in preferences.
-                    // The caller should use the returned token for the operation.
-                    callback.onSuccess(token);
                 })
-                .addOnFailureListener(callback::onError);
+                .addOnFailureListener(error ->
+                        finishAuthorizationError(
+                                error.getMessage() == null
+                                        ? "Google Drive authorization failed."
+                                        : error.getMessage()
+                        )
+                );
     }
 
-    /**
-     * Upload an already-encrypted Trendit backup.
-     *
-     * Never pass a plaintext database or chat archive here.
-     */
-    public void uploadBackup(
-            @NonNull String accessToken,
-            @NonNull File encryptedBackup,
-            @NonNull Callback<BackupFile> callback
+    private void launchAuthorizationResolution(
+            Activity activity,
+            AuthorizationResult result
     ) {
+        try {
+            if (result.getPendingIntent() == null) {
+                finishAuthorizationError("Google did not provide an authorization screen.");
+                return;
+            }
+
+            activity.startIntentSenderForResult(
+                    result.getPendingIntent().getIntentSender(),
+                    REQUEST_AUTHORIZE,
+                    null,
+                    0,
+                    0,
+                    0
+            );
+        } catch (Exception error) {
+            finishAuthorizationError(
+                    error.getMessage() == null
+                            ? "Could not open Google authorization."
+                            : error.getMessage()
+            );
+        }
+    }
+
+    @Override
+    public void onActivityResult(
+            Activity activity,
+            int requestCode,
+            int resultCode,
+            Intent data
+    ) {
+        if (requestCode != REQUEST_AUTHORIZE) return;
+
+        if (resultCode != Activity.RESULT_OK || data == null) {
+            finishAuthorizationError("Google Drive access was cancelled.");
+            return;
+        }
+
+        try {
+            AuthorizationResult result =
+                    authorizationClient.getAuthorizationResultFromIntent(data);
+
+            String token = result == null ? null : result.getAccessToken();
+
+            if (token == null || token.trim().isEmpty()) {
+                finishAuthorizationError("Google did not return a Drive access token.");
+            } else {
+                finishAuthorizationSuccess(token);
+            }
+        } catch (Exception error) {
+            finishAuthorizationError(
+                    error.getMessage() == null
+                            ? "Could not complete Google authorization."
+                            : error.getMessage()
+            );
+        }
+    }
+
+    @Override
+    public void onNewIntent(Intent intent) {
+        // Not used by the authorization flow.
+    }
+
+    private synchronized void finishAuthorizationSuccess(String token) {
+        Callback<String> callback = pendingAuthorization;
+        pendingAuthorization = null;
+        authorizationInProgress = false;
+
+        if (callback != null) {
+            callback.onSuccess(token);
+        }
+    }
+
+    private synchronized void finishAuthorizationError(String message) {
+        Callback<String> callback = pendingAuthorization;
+        pendingAuthorization = null;
+        authorizationInProgress = false;
+
+        if (callback != null) {
+            callback.onError(message);
+        }
+    }
+
+    // Upload an encrypted backup file into Drive's hidden app data folder.
+
+    public void uploadBackup(
+            String accessToken,
+            File file,
+            String remoteName,
+            Callback<String> callback
+    ) {
+        if (!validToken(accessToken) || file == null || !file.isFile()) {
+            callback.onError("Invalid token or backup file.");
+            return;
+        }
 
         executor.execute(() -> {
-
             try {
-
-                if (!encryptedBackup.isFile()) {
-                    throw new IllegalArgumentException(
-                            "Encrypted backup file does not exist."
-                    );
-                }
-
-                String filename =
-                        "trendit-backup-" +
-                                System.currentTimeMillis() +
-                                ".tdrivebackup";
+                String boundary = "TrenditBoundary" + System.currentTimeMillis();
 
                 JSONObject metadata = new JSONObject();
+                metadata.put("name", safeName(remoteName));
+                metadata.put("mimeType", "application/octet-stream");
+                metadata.put("parents", new JSONArray().put("appDataFolder"));
 
-                metadata.put("name", filename);
-                metadata.put(
-                        "mimeType",
-                        "application/octet-stream"
+                URL url = new URL(
+                        DRIVE_UPLOAD_API + "?uploadType=multipart&fields=id,name"
                 );
 
-                JSONArray parents = new JSONArray();
-                parents.put("appDataFolder");
-
-                metadata.put("parents", parents);
-
-                String boundary =
-                        "trendit_" + System.currentTimeMillis();
-
                 HttpURLConnection connection =
-                        (HttpURLConnection) new URL(
-                                DRIVE_UPLOAD_API +
-                                        "?uploadType=multipart&fields=id,name,createdTime,size"
-                        ).openConnection();
+                        (HttpURLConnection) url.openConnection();
 
                 connection.setRequestMethod("POST");
                 connection.setDoOutput(true);
-                connection.setConnectTimeout(CONNECTION_TIMEOUT);
-                connection.setReadTimeout(READ_TIMEOUT);
-
+                connection.setConnectTimeout(30000);
+                connection.setReadTimeout(60000);
                 connection.setRequestProperty(
                         "Authorization",
                         "Bearer " + accessToken
                 );
-
                 connection.setRequestProperty(
                         "Content-Type",
                         "multipart/related; boundary=" + boundary
                 );
 
-                try (OutputStream output =
-                             new BufferedOutputStream(
-                                     connection.getOutputStream()
-                             )) {
+                try (OutputStream output = connection.getOutputStream()) {
+                    writeText(output, "--" + boundary + "\r\n");
+                    writeText(output, "Content-Type: application/json; charset=UTF-8\r\n\r\n");
+                    writeText(output, metadata.toString() + "\r\n");
 
-                    write(output,
-                            "--" + boundary + "\r\n" +
-                                    "Content-Type: application/json; charset=UTF-8\r\n\r\n" +
-                                    metadata.toString() +
-                                    "\r\n");
+                    writeText(output, "--" + boundary + "\r\n");
+                    writeText(output, "Content-Type: application/octet-stream\r\n\r\n");
 
-                    write(output,
-                            "--" + boundary + "\r\n" +
-                                    "Content-Type: application/octet-stream\r\n\r\n");
-
-                    try (InputStream input =
-                                 new BufferedInputStream(
-                                         new FileInputStream(encryptedBackup)
-                                 )) {
-
-                        byte[] buffer = new byte[65536];
-                        int count;
-
-                        while ((count = input.read(buffer)) != -1) {
-                            output.write(buffer, 0, count);
-                        }
+                    try (InputStream input = new FileInputStream(file)) {
+                        copy(input, output);
                     }
 
-                    write(output, "\r\n--" + boundary + "--\r\n");
+                    writeText(output, "\r\n--" + boundary + "--");
                 }
 
+                String response = readResponse(connection);
                 int status = connection.getResponseCode();
-
-                String response = readResponse(connection, status);
-
                 connection.disconnect();
 
                 if (status < 200 || status >= 300) {
-                    throw new IOException(
-                            "Google Drive upload failed: " +
-                                    status + " " + response
-                    );
+                    throw new IOException("Drive upload failed (" + status + "): " + response);
                 }
 
-                JSONObject json = new JSONObject(response);
+                JSONObject result = new JSONObject(response);
+                callback.onSuccess(result.optString("id"));
 
-                BackupFile result = new BackupFile(
-                        json.optString("id"),
-                        json.optString("name"),
-                        json.optString("createdTime"),
-                        json.optLong("size")
-                );
-
-                callback.onSuccess(result);
-
-            } catch (Exception e) {
-                Log.e(TAG, "Backup upload failed", e);
-                callback.onError(e);
+            } catch (Exception error) {
+                callback.onError(message(error, "Drive upload failed."));
             }
         });
     }
 
-    /**
-     * Retrieve Trendit backups from appDataFolder.
-     */
+    // List backups stored in the appDataFolder.
+
     public void listBackups(
-            @NonNull String accessToken,
-            @NonNull Callback<List<BackupFile>> callback
+            String accessToken,
+            Callback<List<BackupFile>> callback
     ) {
+        if (!validToken(accessToken)) {
+            callback.onError("Invalid Drive access token.");
+            return;
+        }
 
         executor.execute(() -> {
-
             try {
+                List<BackupFile> backups = new ArrayList<>();
+                String pageToken = null;
 
-                String query = URLEncoder.encode(
-                        "'appDataFolder' in parents and trashed = false",
-                        "UTF-8"
-                );
+                do {
+                    String query =
+                            "spaces=appDataFolder"
+                                    + "&pageSize=100"
+                                    + "&orderBy=modifiedTime%20desc"
+                                    + "&fields=nextPageToken,files(id,name,mimeType,modifiedTime,size)"
+                                    + "&q=" + encode("trashed=false");
 
-                String fields = URLEncoder.encode(
-                        "files(id,name,createdTime,size)",
-                        "UTF-8"
-                );
-
-                URL url = new URL(
-                        DRIVE_API +
-                                "?q=" + query +
-                                "&spaces=appDataFolder" +
-                                "&fields=" + fields +
-                                "&orderBy=createdTime%20desc"
-                );
-
-                HttpURLConnection connection =
-                        (HttpURLConnection) url.openConnection();
-
-                connection.setRequestMethod("GET");
-                connection.setConnectTimeout(CONNECTION_TIMEOUT);
-                connection.setReadTimeout(READ_TIMEOUT);
-
-                connection.setRequestProperty(
-                        "Authorization",
-                        "Bearer " + accessToken
-                );
-
-                int status = connection.getResponseCode();
-
-                String response = readResponse(connection, status);
-
-                connection.disconnect();
-
-                if (status < 200 || status >= 300) {
-                    throw new IOException(
-                            "Unable to list backups: " + response
-                    );
-                }
-
-                JSONObject json = new JSONObject(response);
-
-                JSONArray files = json.optJSONArray("files");
-
-                List<BackupFile> results = new ArrayList<>();
-
-                if (files != null) {
-
-                    for (int i = 0; i < files.length(); i++) {
-
-                        JSONObject file = files.getJSONObject(i);
-
-                        String name = file.optString("name");
-
-                        if (!name.endsWith(".tdrivebackup")) {
-                            continue;
-                        }
-
-                        results.add(
-                                new BackupFile(
-                                        file.optString("id"),
-                                        name,
-                                        file.optString("createdTime"),
-                                        file.optLong("size")
-                                )
-                        );
+                    if (pageToken != null) {
+                        query += "&pageToken=" + encode(pageToken);
                     }
-                }
 
-                callback.onSuccess(results);
+                    HttpURLConnection connection = open(
+                            DRIVE_API + "?" + query,
+                            "GET",
+                            accessToken
+                    );
 
-            } catch (Exception e) {
-                Log.e(TAG, "Backup listing failed", e);
-                callback.onError(e);
-            }
-        });
-    }
-
-    /**
-     * Download an encrypted backup.
-     *
-     * The caller must pass the downloaded file to BackupEngine
-     * for password validation and authenticated decryption.
-     */
-    public void downloadBackup(
-            @NonNull String accessToken,
-            @NonNull String fileId,
-            @NonNull File destination,
-            @NonNull Callback<File> callback
-    ) {
-
-        executor.execute(() -> {
-
-            File temporary = new File(
-                    destination.getParentFile(),
-                    destination.getName() + ".download"
-            );
-
-            try {
-
-                URL url = new URL(
-                        DRIVE_API + "/" +
-                                URLEncoder.encode(fileId, "UTF-8") +
-                                "?alt=media"
-                );
-
-                HttpURLConnection connection =
-                        (HttpURLConnection) url.openConnection();
-
-                connection.setRequestMethod("GET");
-                connection.setConnectTimeout(CONNECTION_TIMEOUT);
-                connection.setReadTimeout(READ_TIMEOUT);
-
-                connection.setRequestProperty(
-                        "Authorization",
-                        "Bearer " + accessToken
-                );
-
-                int status = connection.getResponseCode();
-
-                if (status < 200 || status >= 300) {
-                    String error = readResponse(connection, status);
+                    String response = readResponse(connection);
+                    int status = connection.getResponseCode();
                     connection.disconnect();
 
-                    throw new IOException(
-                            "Backup download failed: " + error
-                    );
-                }
-
-                File parent = temporary.getParentFile();
-
-                if (parent == null ||
-                        (!parent.exists() && !parent.mkdirs())) {
-                    throw new IOException(
-                            "Unable to create download directory."
-                    );
-                }
-
-                try (
-                        InputStream input = new BufferedInputStream(
-                                connection.getInputStream()
-                        );
-
-                        OutputStream output = new BufferedOutputStream(
-                                new FileOutputStream(temporary)
-                        )
-                ) {
-
-                    byte[] buffer = new byte[65536];
-                    int count;
-
-                    while ((count = input.read(buffer)) != -1) {
-                        output.write(buffer, 0, count);
+                    if (status < 200 || status >= 300) {
+                        throw new IOException("Drive listing failed (" + status + "): " + response);
                     }
+
+                    JSONObject json = new JSONObject(response);
+                    JSONArray files = json.optJSONArray("files");
+
+                    if (files != null) {
+                        for (int i = 0; i < files.length(); i++) {
+                            JSONObject item = files.getJSONObject(i);
+
+                            backups.add(new BackupFile(
+                                    item.optString("id"),
+                                    item.optString("name"),
+                                    item.optString("mimeType"),
+                                    item.optString("modifiedTime"),
+                                    parseLong(item.optString("size"))
+                            ));
+                        }
+                    }
+
+                    pageToken = json.optString("nextPageToken", null);
+                    if (pageToken != null && pageToken.isEmpty()) {
+                        pageToken = null;
+                    }
+
+                } while (pageToken != null);
+
+                callback.onSuccess(backups);
+
+            } catch (Exception error) {
+                callback.onError(message(error, "Could not list Drive backups."));
+            }
+        });
+    }
+
+    // Download a Drive backup to a temporary file, then replace the destination.
+
+    public void downloadBackup(
+            String accessToken,
+            String fileId,
+            File destination,
+            Callback<File> callback
+    ) {
+        if (!validToken(accessToken) || fileId == null || fileId.trim().isEmpty()
+                || destination == null) {
+            callback.onError("Invalid download request.");
+            return;
+        }
+
+        executor.execute(() -> {
+            File temporary = null;
+
+            try {
+                File parent = destination.getAbsoluteFile().getParentFile();
+
+                if (parent == null) {
+                    throw new IOException("Invalid backup destination.");
+                }
+
+                if (!parent.exists() && !parent.mkdirs()) {
+                    throw new IOException("Could not create backup directory.");
+                }
+
+                temporary = File.createTempFile(
+                        "trendit-drive-",
+                        ".tmp",
+                        parent
+                );
+
+                HttpURLConnection connection = open(
+                        DRIVE_API + "/" + encodePath(fileId) + "?alt=media",
+                        "GET",
+                        accessToken
+                );
+
+                int status = connection.getResponseCode();
+
+                if (status < 200 || status >= 300) {
+                    String response = readResponse(connection);
+                    connection.disconnect();
+                    throw new IOException("Drive download failed (" + status + "): " + response);
+                }
+
+                try (InputStream input = connection.getInputStream();
+                     FileOutputStream output = new FileOutputStream(temporary)) {
+                    copy(input, output);
+                    output.getFD().sync();
                 }
 
                 connection.disconnect();
 
                 if (destination.exists() && !destination.delete()) {
-                    throw new IOException(
-                            "Unable to replace existing downloaded backup."
-                    );
+                    throw new IOException("Could not replace the existing backup.");
                 }
 
                 if (!temporary.renameTo(destination)) {
-                    throw new IOException(
-                            "Unable to finalize downloaded backup."
-                    );
+                    throw new IOException("Could not finalize the downloaded backup.");
                 }
 
                 callback.onSuccess(destination);
 
-            } catch (Exception e) {
+            } catch (Exception error) {
+                if (temporary != null && temporary.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    temporary.delete();
+                }
 
-                temporary.delete();
-
-                Log.e(TAG, "Backup download failed", e);
-
-                callback.onError(e);
+                callback.onError(message(error, "Drive download failed."));
             }
         });
     }
 
-    /**
-     * Delete a cloud backup.
-     */
+    // Delete a backup from Drive.
+
     public void deleteBackup(
-            @NonNull String accessToken,
-            @NonNull String fileId,
-            @NonNull Callback<Boolean> callback
+            String accessToken,
+            String fileId,
+            Callback<Boolean> callback
     ) {
+        if (!validToken(accessToken) || fileId == null || fileId.trim().isEmpty()) {
+            callback.onError("Invalid delete request.");
+            return;
+        }
 
         executor.execute(() -> {
-
             try {
-
-                URL url = new URL(
-                        DRIVE_API + "/" +
-                                URLEncoder.encode(fileId, "UTF-8")
-                );
-
-                HttpURLConnection connection =
-                        (HttpURLConnection) url.openConnection();
-
-                connection.setRequestMethod("DELETE");
-                connection.setConnectTimeout(CONNECTION_TIMEOUT);
-                connection.setReadTimeout(READ_TIMEOUT);
-
-                connection.setRequestProperty(
-                        "Authorization",
-                        "Bearer " + accessToken
+                HttpURLConnection connection = open(
+                        DRIVE_API + "/" + encodePath(fileId),
+                        "DELETE",
+                        accessToken
                 );
 
                 int status = connection.getResponseCode();
-
-                String response = readResponse(connection, status);
-
+                String response = readResponse(connection);
                 connection.disconnect();
 
                 if (status < 200 || status >= 300) {
-                    throw new IOException(
-                            "Backup deletion failed: " + response
-                    );
+                    throw new IOException("Drive delete failed (" + status + "): " + response);
                 }
 
                 callback.onSuccess(true);
 
-            } catch (Exception e) {
-                Log.e(TAG, "Backup deletion failed", e);
-                callback.onError(e);
+            } catch (Exception error) {
+                callback.onError(message(error, "Could not delete Drive backup."));
             }
         });
     }
 
-    /**
-     * Remove the local account selection.
-     *
-     * This does not sign the user out of Trendit.
-     */
-    public void disconnectBackupAccount() {
-        clearDedicatedBackupAccount();
-    }
-
-    private static void write(
-            OutputStream output,
-            String value
+    private HttpURLConnection open(
+            String address,
+            String method,
+            String accessToken
     ) throws IOException {
+        HttpURLConnection connection =
+                (HttpURLConnection) new URL(address).openConnection();
 
-        output.write(
-                value.getBytes(StandardCharsets.UTF_8)
+        connection.setRequestMethod(method);
+        connection.setConnectTimeout(30000);
+        connection.setReadTimeout(60000);
+        connection.setRequestProperty(
+                "Authorization",
+                "Bearer " + accessToken
         );
+
+        return connection;
     }
 
-    private static String readResponse(
-            HttpURLConnection connection,
-            int status
-    ) throws IOException {
+    private static void copy(InputStream input, OutputStream output)
+            throws IOException {
+        byte[] buffer = new byte[8192];
+        int count;
 
-        InputStream stream = status >= 400
-                ? connection.getErrorStream()
-                : connection.getInputStream();
-
-        if (stream == null) {
-            return "";
+        while ((count = input.read(buffer)) != -1) {
+            output.write(buffer, 0, count);
         }
 
-        try (
-                InputStream input = stream;
-                ByteArrayOutputStream output =
-                        new ByteArrayOutputStream()
-        ) {
+        output.flush();
+    }
 
-            byte[] buffer = new byte[8192];
-            int count;
+    private static void writeText(OutputStream output, String value)
+            throws IOException {
+        output.write(value.getBytes(StandardCharsets.UTF_8));
+    }
 
-            while ((count = input.read(buffer)) != -1) {
-                output.write(buffer, 0, count);
-            }
+    private static String readResponse(HttpURLConnection connection)
+            throws IOException {
+        InputStream stream;
 
+        try {
+            stream = connection.getResponseCode() >= 400
+                    ? connection.getErrorStream()
+                    : connection.getInputStream();
+        } catch (Exception error) {
+            stream = connection.getErrorStream();
+        }
+
+        if (stream == null) return "";
+
+        try (InputStream input = stream;
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            copy(input, output);
             return output.toString("UTF-8");
         }
     }
 
+    private static String encode(String value) throws Exception {
+        return URLEncoder.encode(value, "UTF-8");
+    }
+
+    private static String encodePath(String value) throws Exception {
+        return URLEncoder.encode(value, "UTF-8").replace("+", "%20");
+    }
+
+    private static String safeName(String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return "trendit-backup.tdrivebackup";
+        }
+
+        return value.replaceAll("[^a-zA-Z0-9._-]", "_");
+    }
+
+    private static boolean validToken(String token) {
+        return token != null && !token.trim().isEmpty();
+    }
+
+    private static long parseLong(String value) {
+        try {
+            return Long.parseLong(value);
+        } catch (Exception ignored) {
+            return 0L;
+        }
+    }
+
+    private static String message(Exception error, String fallback) {
+        return error.getMessage() == null || error.getMessage().trim().isEmpty()
+                ? fallback
+                : error.getMessage();
+    }
+
     public void shutdown() {
-        executor.shutdown();
+        closed = true;
+        reactContext.removeActivityEventListener(this);
+
+        finishAuthorizationError("Drive client has been closed.");
+
+        executor.shutdownNow();
     }
 }
