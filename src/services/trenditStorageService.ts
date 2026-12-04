@@ -1,94 +1,155 @@
 
-import { NativeModules, Platform } from 'react-native';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 
-const { TrenditStorage } = NativeModules;
-
-export interface BackupAccount {
-  configured: boolean;
-  email?: string;
-  dedicated?: boolean;
-  source?: 'dedicated' | 'trendit_google';
+export interface TrenditBackupStatus {
+  automaticEnabled: boolean;
+  frequencyDays: number;
+  lastBackupTime?: number | null;
+  nextBackupTime?: number | null;
+  storagePath?: string;
+  backupCount?: number;
 }
 
-export interface LocalBackup {
-  name: string;
-  size: number;
-  modified: number;
+interface TrenditStorageNativePlugin {
+  initializeTrenditStorage(): Promise<TrenditBackupStatus>;
+  isTrenditNativeStorageAvailable(): Promise<{ available: boolean }>;
+  createLocalBackup(options: { password: string }): Promise<unknown>;
+  restoreLocalBackup(options: {
+    fileName: string;
+    password: string;
+  }): Promise<unknown>;
+  listLocalBackups(): Promise<{ backups: unknown[] }>;
+  deleteLocalBackup(options: { fileName: string }): Promise<unknown>;
+  updateTrenditBackupSettings(options: {
+    automaticEnabled: boolean;
+    frequencyDays: number;
+  }): Promise<TrenditBackupStatus>;
+
+  authorizeDriveAccess(): Promise<unknown>;
+  uploadLocalBackupToDrive(options: {
+    fileName: string;
+  }): Promise<unknown>;
+  listDriveBackups(): Promise<unknown>;
+  downloadDriveBackup(options: {
+    fileId: string;
+    fileName: string;
+  }): Promise<unknown>;
+  restoreDriveBackup(options: {
+    fileId: string;
+    fileName: string;
+    password: string;
+  }): Promise<unknown>;
+  deleteDriveBackup(options: {
+    fileId: string;
+  }): Promise<unknown>;
+  disconnectBackupAccount(): Promise<unknown>;
 }
 
-export interface CreatedBackup {
-  success: boolean;
-  fileName: string;
-  location: 'private';
-  size: number;
-}
+const NativeStorage = registerPlugin<TrenditStorageNativePlugin>(
+  'TrenditStorage'
+);
 
-export interface DriveBackup {
-  id: string;
-  name: string;
-  createdTime: string;
-  size: number;
-}
+const isNativeAndroid = () =>
+  Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
 
-function requireNativeModule() {
-  if (Platform.OS !== 'android' || !TrenditStorage) {
-    throw new Error(
-      'Trendit native storage is unavailable on this platform.'
-    );
-  }
-
-  return TrenditStorage;
-}
-
-export const trenditStorageService = {
-  async setTrenditGoogleAccount(email: string): Promise<boolean> {
-    return requireNativeModule().setTrenditGoogleAccount(email);
-  },
-
-  async setBackupAccount(email: string): Promise<boolean> {
-    return requireNativeModule().setBackupAccount(email);
-  },
-
-  async useTrenditGoogleAccount(): Promise<boolean> {
-    return requireNativeModule().useTrenditGoogleAccount();
-  },
-
-  async getBackupAccount(): Promise<BackupAccount> {
-    return requireNativeModule().getBackupAccount();
-  },
-
-  async createLocalBackup(
-    password: string
-  ): Promise<CreatedBackup> {
-    return requireNativeModule().createLocalBackup(password);
-  },
-
-  async restoreLocalBackup(
-    fileName: string,
-    password: string
-  ): Promise<boolean> {
-    return requireNativeModule().restoreLocalBackup(
-      fileName,
-      password
-    );
-  },
-
-  async listLocalBackups(): Promise<LocalBackup[]> {
-    return requireNativeModule().listLocalBackups();
-  },
-
-  async deleteLocalBackup(
-    fileName: string
-  ): Promise<boolean> {
-    return requireNativeModule().deleteLocalBackup(fileName);
-  },
-
-  /**
-   * Validate the native module is available.
-   */
-  isAvailable(): boolean {
-    return Platform.OS === 'android' && !!TrenditStorage;
-  },
+const unavailable = (): never => {
+  throw new Error('Trendit native storage is available only in the Android app.');
 };
 
-export default trenditStorageService;
+export async function isTrenditNativeStorageAvailable(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+
+  try {
+    const result = await NativeStorage.isTrenditNativeStorageAvailable();
+    return result.available;
+  } catch {
+    return false;
+  }
+}
+
+export async function initializeTrenditStorage(): Promise<TrenditBackupStatus | null> {
+  if (!isNativeAndroid()) return null;
+  return NativeStorage.initializeTrenditStorage();
+}
+
+export async function createTrenditBackup(password: string) {
+  if (!isNativeAndroid()) return unavailable();
+  return NativeStorage.createLocalBackup({ password });
+}
+
+export async function restoreTrenditBackup(
+  fileName: string,
+  password: string
+) {
+  if (!isNativeAndroid()) return unavailable();
+  return NativeStorage.restoreLocalBackup({ fileName, password });
+}
+
+export async function listTrenditBackups() {
+  if (!isNativeAndroid()) return { backups: [] };
+  return NativeStorage.listLocalBackups();
+}
+
+export async function deleteTrenditBackup(fileName: string) {
+  if (!isNativeAndroid()) return unavailable();
+  return NativeStorage.deleteLocalBackup({ fileName });
+}
+
+export async function updateTrenditBackupSettings(
+  automaticEnabled: boolean,
+  frequencyDays: number
+) {
+  if (!isNativeAndroid()) return unavailable();
+
+  return NativeStorage.updateTrenditBackupSettings({
+    automaticEnabled,
+    frequencyDays,
+  });
+}
+
+export async function authorizeTrenditDrive() {
+  if (!isNativeAndroid()) return unavailable();
+  return NativeStorage.authorizeDriveAccess();
+}
+
+export async function uploadTrenditBackupToDrive(fileName: string) {
+  if (!isNativeAndroid()) return unavailable();
+  return NativeStorage.uploadLocalBackupToDrive({ fileName });
+}
+
+export async function listTrenditDriveBackups() {
+  if (!isNativeAndroid()) return { backups: [] };
+  return NativeStorage.listDriveBackups();
+}
+
+export async function downloadTrenditDriveBackup(
+  fileId: string,
+  fileName: string
+) {
+  if (!isNativeAndroid()) return unavailable();
+  return NativeStorage.downloadDriveBackup({ fileId, fileName });
+}
+
+export async function restoreTrenditDriveBackup(
+  fileId: string,
+  fileName: string,
+  password: string
+) {
+  if (!isNativeAndroid()) return unavailable();
+
+  return NativeStorage.restoreDriveBackup({
+    fileId,
+    fileName,
+    password,
+  });
+}
+
+export async function deleteTrenditDriveBackup(fileId: string) {
+  if (!isNativeAndroid()) return unavailable();
+  return NativeStorage.deleteDriveBackup({ fileId });
+}
+
+export async function disconnectTrenditBackupAccount() {
+  if (!isNativeAndroid()) return unavailable();
+  return NativeStorage.disconnectBackupAccount();
+}
