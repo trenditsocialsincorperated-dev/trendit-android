@@ -1,57 +1,94 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
 
-export interface TrenditBackupStatus {
-  available: boolean;
-  enabled: boolean;
-  intervalDays: number;
-  lastBackupAt: number;
-  lastBackupFile: string;
-  storagePath: string;
-  createdFile?: string;
+import { NativeModules, Platform } from 'react-native';
+
+const { TrenditStorage } = NativeModules;
+
+export interface BackupAccount {
+  configured: boolean;
+  email?: string;
+  dedicated?: boolean;
+  source?: 'dedicated' | 'trendit_google';
 }
 
-interface TrenditStoragePlugin {
-  initialize(): Promise<TrenditBackupStatus>;
-  getBackupSettings(): Promise<TrenditBackupStatus>;
-  setBackupSettings(options: { enabled: boolean; intervalDays: number }): Promise<TrenditBackupStatus>;
-  createBackup(): Promise<TrenditBackupStatus>;
-  archiveMessages(options: { threadId: string; messages: string }): Promise<void>;
+export interface LocalBackup {
+  name: string;
+  size: number;
+  modified: number;
 }
 
-const TrenditStorage = registerPlugin<TrenditStoragePlugin>('TrenditStorage');
-
-export function isTrenditNativeStorageAvailable(): boolean {
-  return Capacitor.getPlatform() === 'android';
+export interface CreatedBackup {
+  success: boolean;
+  fileName: string;
+  location: 'private';
+  size: number;
 }
 
-export async function initializeTrenditStorage(): Promise<TrenditBackupStatus | null> {
-  if (!isTrenditNativeStorageAvailable()) return null;
-  return TrenditStorage.initialize();
+export interface DriveBackup {
+  id: string;
+  name: string;
+  createdTime: string;
+  size: number;
 }
 
-export async function getTrenditBackupSettings(): Promise<TrenditBackupStatus | null> {
-  if (!isTrenditNativeStorageAvailable()) return null;
-  return TrenditStorage.getBackupSettings();
-}
-
-export async function updateTrenditBackupSettings(
-  enabled: boolean,
-  intervalDays: number
-): Promise<TrenditBackupStatus> {
-  if (!isTrenditNativeStorageAvailable()) {
-    throw new Error('Encrypted local backups are currently available in the Android app.');
+function requireNativeModule() {
+  if (Platform.OS !== 'android' || !TrenditStorage) {
+    throw new Error(
+      'Trendit native storage is unavailable on this platform.'
+    );
   }
-  return TrenditStorage.setBackupSettings({ enabled, intervalDays });
+
+  return TrenditStorage;
 }
 
-export async function createTrenditBackup(): Promise<TrenditBackupStatus> {
-  if (!isTrenditNativeStorageAvailable()) {
-    throw new Error('Manual encrypted backups are currently available in the Android app.');
-  }
-  return TrenditStorage.createBackup();
-}
+export const trenditStorageService = {
+  async setTrenditGoogleAccount(email: string): Promise<boolean> {
+    return requireNativeModule().setTrenditGoogleAccount(email);
+  },
 
-export async function archiveThreadMessages(threadId: string, messages: unknown[]): Promise<void> {
-  if (!isTrenditNativeStorageAvailable() || !threadId) return;
-  await TrenditStorage.archiveMessages({ threadId, messages: JSON.stringify(messages) });
-}
+  async setBackupAccount(email: string): Promise<boolean> {
+    return requireNativeModule().setBackupAccount(email);
+  },
+
+  async useTrenditGoogleAccount(): Promise<boolean> {
+    return requireNativeModule().useTrenditGoogleAccount();
+  },
+
+  async getBackupAccount(): Promise<BackupAccount> {
+    return requireNativeModule().getBackupAccount();
+  },
+
+  async createLocalBackup(
+    password: string
+  ): Promise<CreatedBackup> {
+    return requireNativeModule().createLocalBackup(password);
+  },
+
+  async restoreLocalBackup(
+    fileName: string,
+    password: string
+  ): Promise<boolean> {
+    return requireNativeModule().restoreLocalBackup(
+      fileName,
+      password
+    );
+  },
+
+  async listLocalBackups(): Promise<LocalBackup[]> {
+    return requireNativeModule().listLocalBackups();
+  },
+
+  async deleteLocalBackup(
+    fileName: string
+  ): Promise<boolean> {
+    return requireNativeModule().deleteLocalBackup(fileName);
+  },
+
+  /**
+   * Validate the native module is available.
+   */
+  isAvailable(): boolean {
+    return Platform.OS === 'android' && !!TrenditStorage;
+  },
+};
+
+export default trenditStorageService;
