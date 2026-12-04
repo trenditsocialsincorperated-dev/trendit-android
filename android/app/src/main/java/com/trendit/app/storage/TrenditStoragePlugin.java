@@ -64,7 +64,11 @@ public final class TrenditStoragePlugin extends Plugin {
         }
     }
 
-    private void runAsync(PluginCall call, Runnable operation) {
+    private interface ThrowingRunnable {
+        void run() throws Exception;
+    }
+
+    private void runAsync(PluginCall call, ThrowingRunnable operation) {
         if (executor == null || executor.isShutdown()) {
             call.reject("Trendit storage is not initialized.");
             return;
