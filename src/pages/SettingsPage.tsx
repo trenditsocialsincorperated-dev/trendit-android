@@ -1,4 +1,3 @@
-TypeScript
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Bell,
@@ -45,6 +44,7 @@ import {
   isTrenditNativeStorageAvailable,
   updateTrenditBackupSettings,
   authorizeTrenditDrive,
+  checkTrenditDriveConnection,
   uploadTrenditBackupToDrive,
   listTrenditDriveBackups,
   downloadTrenditDriveBackup,
@@ -96,6 +96,7 @@ export const SettingsPage: React.FC = () => {
 
   useEffect(() => {
     let active = true;
+
     isTrenditNativeStorageAvailable()
       .then((available) => {
         if (active) setNativeStorageAvailable(available);
@@ -103,6 +104,7 @@ export const SettingsPage: React.FC = () => {
       .catch(() => {
         if (active) setNativeStorageAvailable(false);
       });
+
     return () => {
       active = false;
     };
@@ -110,6 +112,7 @@ export const SettingsPage: React.FC = () => {
 
   useEffect(() => {
     if (!nativeStorageAvailable) return;
+
     initializeTrenditStorage()
       .then(setBackupStatus)
       .catch((error) => {
@@ -118,20 +121,83 @@ export const SettingsPage: React.FC = () => {
       });
   }, [nativeStorageAvailable, showToast]);
 
-  const handleBackupSettingChange = async (enabled: boolean, intervalDays: number) => {
+  // Recover the Google Drive connection when Settings opens.
+  // This checks the previously linked account without automatically
+  // launching an interactive Google authorization screen.
+  useEffect(() => {
+    if (!nativeStorageAvailable) return;
+
+    let active = true;
+
+    const recoverDriveConnection = async () => {
+      try {
+        const status = await checkTrenditDriveConnection();
+
+        if (!active) return;
+
+        setDriveConnected(Boolean(status.connected));
+
+        if (status.connected) {
+          try {
+            const result = await listTrenditDriveBackups();
+
+            if (active) {
+              setDriveBackups(
+                Array.isArray(result.backups) ? result.backups : []
+              );
+            }
+          } catch (error) {
+            console.warn('Could not load Google Drive backups:', error);
+          }
+        } else {
+          setDriveBackups([]);
+        }
+      } catch (error) {
+        console.warn('Google Drive connection recovery failed:', error);
+
+        if (active) {
+          setDriveConnected(false);
+          setDriveBackups([]);
+        }
+      }
+    };
+
+    recoverDriveConnection();
+
+    return () => {
+      active = false;
+    };
+  }, [nativeStorageAvailable]);
+
+  const handleBackupSettingChange = async (
+    enabled: boolean,
+    intervalDays: number
+  ) => {
     if (backupBusy) return;
+
     setBackupBusy(true);
+
     try {
-      const status = await updateTrenditBackupSettings(enabled, intervalDays);
+      const status = await updateTrenditBackupSettings(
+        enabled,
+        intervalDays
+      );
+
       setBackupStatus(status);
+
       showToast(
         enabled
-          ? `Automatic encrypted backups set to every ${intervalDays === 1 ? '24 hours' : `${intervalDays} days`}.`
+          ? `Automatic encrypted backups set to every ${
+              intervalDays === 1 ? '24 hours' : `${intervalDays} days`
+            }.`
           : 'Automatic backups paused. Existing backups are kept.',
         'success'
       );
     } catch (error: any) {
-      showToast(error?.message || 'Could not update backup settings.', 'error');
+      showToast(
+        error?.message || 'Could not update backup settings.',
+        'error'
+      );
     } finally {
       setBackupBusy(false);
     }
@@ -139,13 +205,18 @@ export const SettingsPage: React.FC = () => {
 
   const handleCreateBackup = async () => {
     if (backupBusy) return;
+
     setBackupBusy(true);
+
     try {
       const status = await createTrenditBackup();
       setBackupStatus(status);
       showToast('Encrypted Trendit backup created successfully.', 'success');
     } catch (error: any) {
-      showToast(error?.message || 'Could not create encrypted backup.', 'error');
+      showToast(
+        error?.message || 'Could not create encrypted backup.',
+        'error'
+      );
     } finally {
       setBackupBusy(false);
     }
@@ -153,19 +224,29 @@ export const SettingsPage: React.FC = () => {
 
   const refreshDriveBackups = async () => {
     const result = await listTrenditDriveBackups();
-    setDriveBackups(Array.isArray(result.backups) ? result.backups : []);
+
+    setDriveBackups(
+      Array.isArray(result.backups) ? result.backups : []
+    );
   };
 
   const handleConnectDrive = async () => {
     if (driveBusy) return;
+
     setDriveBusy(true);
+
     try {
       await authorizeTrenditDrive();
       setDriveConnected(true);
+
       await refreshDriveBackups();
+
       showToast('Google Drive connected for Trendit backups.', 'success');
     } catch (error: any) {
-      showToast(error?.message || 'Could not connect Google Drive.', 'error');
+      showToast(
+        error?.message || 'Could not connect Google Drive.',
+        'error'
+      );
     } finally {
       setDriveBusy(false);
     }
@@ -173,14 +254,21 @@ export const SettingsPage: React.FC = () => {
 
   const handleDisconnectDrive = async () => {
     if (driveBusy) return;
+
     setDriveBusy(true);
+
     try {
       await disconnectTrenditBackupAccount();
+
       setDriveConnected(false);
       setDriveBackups([]);
+
       showToast('Google Drive disconnected from this app session.', 'info');
     } catch (error: any) {
-      showToast(error?.message || 'Could not disconnect Google Drive.', 'error');
+      showToast(
+        error?.message || 'Could not disconnect Google Drive.',
+        'error'
+      );
     } finally {
       setDriveBusy(false);
     }
@@ -188,25 +276,48 @@ export const SettingsPage: React.FC = () => {
 
   const handleUploadPortableBackup = async () => {
     if (driveBusy) return;
+
     if (drivePassword.length < 10) {
-      showToast('Choose a backup password with at least 10 characters.', 'error');
+      showToast(
+        'Choose a backup password with at least 10 characters.',
+        'error'
+      );
       return;
     }
+
     setDriveBusy(true);
+
     try {
       await createTrenditBackup(drivePassword);
+
       const local = await listTrenditBackups();
       const portable = (local.backups || []) as any[];
+
       const latest = portable
         .filter((item) => String(item.fileName || '').endsWith('.trnd'))
-        .sort((a, b) => Number(b.createdTime || 0) - Number(a.createdTime || 0))[0];
-      if (!latest?.fileName) throw new Error('The portable backup file was not found.');
+        .sort(
+          (a, b) =>
+            Number(b.createdTime || 0) - Number(a.createdTime || 0)
+        )[0];
+
+      if (!latest?.fileName) {
+        throw new Error('The portable backup file was not found.');
+      }
+
       await uploadTrenditBackupToDrive(latest.fileName);
       await refreshDriveBackups();
-      showToast('Encrypted portable backup uploaded to Google Drive.', 'success');
+
+      showToast(
+        'Encrypted portable backup uploaded to Google Drive.',
+        'success'
+      );
+
       setDrivePassword('');
     } catch (error: any) {
-      showToast(error?.message || 'Could not upload the backup to Google Drive.', 'error');
+      showToast(
+        error?.message || 'Could not upload the backup to Google Drive.',
+        'error'
+      );
     } finally {
       setDriveBusy(false);
     }
@@ -214,12 +325,21 @@ export const SettingsPage: React.FC = () => {
 
   const handleDownloadDriveBackup = async (backup: any) => {
     if (driveBusy) return;
+
     setDriveBusy(true);
+
     try {
       await downloadTrenditDriveBackup(backup.id, backup.name);
-      showToast('Backup downloaded into Trendit secure storage.', 'success');
+
+      showToast(
+        'Backup downloaded into Trendit secure storage.',
+        'success'
+      );
     } catch (error: any) {
-      showToast(error?.message || 'Could not download this backup.', 'error');
+      showToast(
+        error?.message || 'Could not download this backup.',
+        'error'
+      );
     } finally {
       setDriveBusy(false);
     }
@@ -227,47 +347,83 @@ export const SettingsPage: React.FC = () => {
 
   const handleRestoreDriveBackup = async (backup: any) => {
     if (driveBusy) return;
+
     if (restorePassword.length < 10) {
-      showToast('Enter the password used when this backup was created.', 'error');
+      showToast(
+        'Enter the password used when this backup was created.',
+        'error'
+      );
       return;
     }
-    if (!window.confirm('Restore this backup? Current local archive data may be replaced.')) return;
+
+    if (
+      !window.confirm(
+        'Restore this backup? Current local archive data may be replaced.'
+      )
+    ) {
+      return;
+    }
+
     setDriveBusy(true);
+
     try {
-      await restoreTrenditDriveBackup(backup.id, backup.name, restorePassword);
+      await restoreTrenditDriveBackup(
+        backup.id,
+        backup.name,
+        restorePassword
+      );
+
       showToast('Google Drive backup restored successfully.', 'success');
       setRestorePassword('');
     } catch (error: any) {
-      showToast(error?.message || 'Could not restore this backup.', 'error');
+      showToast(
+        error?.message || 'Could not restore this backup.',
+        'error'
+      );
     } finally {
       setDriveBusy(false);
     }
   };
-
   const handleDeleteDriveBackup = async (backup: any) => {
     if (driveBusy) return;
-    if (!window.confirm(`Delete ${backup.name} from Google Drive?`)) return;
+
+    if (!window.confirm(`Delete ${backup.name} from Google Drive?`)) {
+      return;
+    }
+
     setDriveBusy(true);
+
     try {
       await deleteTrenditDriveBackup(backup.id);
       await refreshDriveBackups();
+
       showToast('Drive backup deleted.', 'success');
     } catch (error: any) {
-      showToast(error?.message || 'Could not delete this Drive backup.', 'error');
+      showToast(
+        error?.message || 'Could not delete this Drive backup.',
+        'error'
+      );
     } finally {
       setDriveBusy(false);
     }
   };
 
-  const handleTogglePreference = async (key: keyof UserPreferences) => {
+  const handleTogglePreference = async (
+    key: keyof UserPreferences
+  ) => {
     if (!userProfile || savingPrefKey) return;
+
     setSavingPrefKey(key);
+
     const nextPrefs: UserPreferences = {
       ...prefs,
       [key]: !prefs[key],
     };
+
     try {
-      await updateUserProfileData(userProfile.uid, { preferences: nextPrefs });
+      await updateUserProfileData(userProfile.uid, {
+        preferences: nextPrefs,
+      });
     } catch {
       showToast('Could not save preference.', 'error');
     } finally {
@@ -277,16 +433,25 @@ export const SettingsPage: React.FC = () => {
 
   const handleSendPasswordReset = async () => {
     const email = firebaseUser?.email || userProfile?.email;
+
     if (!email) {
-      showToast('No email address is linked to this sign-in method.', 'info');
+      showToast(
+        'No email address is linked to this sign-in method.',
+        'info'
+      );
       return;
     }
+
     setResetBusy(true);
+
     try {
       await sendPasswordReset(email);
       showToast(`Password reset link sent to ${email}.`, 'success');
     } catch (err: any) {
-      showToast(err?.message || 'Failed to send password reset email.', 'error');
+      showToast(
+        err?.message || 'Failed to send password reset email.',
+        'error'
+      );
     } finally {
       setResetBusy(false);
     }
@@ -294,9 +459,12 @@ export const SettingsPage: React.FC = () => {
 
   const handleEnablePush = async () => {
     if (!userProfile || pushBusy) return;
+
     setPushBusy(true);
+
     try {
       const res = await enableDevicePushNotifications(userProfile.uid);
+
       showToast(res.message, res.success ? 'success' : 'info');
       await refreshDiagnostics();
     } finally {
@@ -306,10 +474,17 @@ export const SettingsPage: React.FC = () => {
 
   const handleDisablePush = async () => {
     if (!userProfile || pushBusy) return;
+
     setPushBusy(true);
+
     try {
       await disableDevicePushNotifications(userProfile.uid);
-      showToast('Device push token removed from your profile.', 'info');
+
+      showToast(
+        'Device push token removed from your profile.',
+        'info'
+      );
+
       await refreshDiagnostics();
     } catch {
       showToast('Could not remove device push token.', 'error');
@@ -320,26 +495,52 @@ export const SettingsPage: React.FC = () => {
 
   const handleVerifyMediaDevices = async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
-      showToast('Camera and microphone APIs are not available in this browser.', 'error');
+      showToast(
+        'Camera and microphone APIs are not available in this browser.',
+        'error'
+      );
+
       setMediaVerified(false);
       return;
     }
 
     setMediaBusy(true);
+
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: true,
+      });
+
       stream.getTracks().forEach((track) => track.stop());
+
       setMediaVerified(true);
-      showToast('Camera and microphone permissions are ready for Agora calling!', 'success');
+
+      showToast(
+        'Camera and microphone permissions are ready for Agora calling!',
+        'success'
+      );
     } catch {
       try {
-        const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const audioOnly = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+        });
+
         audioOnly.getTracks().forEach((track) => track.stop());
+
         setMediaVerified(true);
-        showToast('Microphone ready! Grant camera access when starting a video call.', 'info');
+
+        showToast(
+          'Microphone ready! Grant camera access when starting a video call.',
+          'info'
+        );
       } catch {
         setMediaVerified(false);
-        showToast('Please allow microphone and camera permissions in your browser/device settings.', 'error');
+
+        showToast(
+          'Please allow microphone and camera permissions in your browser/device settings.',
+          'error'
+        );
       }
     } finally {
       setMediaBusy(false);
@@ -358,6 +559,7 @@ export const SettingsPage: React.FC = () => {
         <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
           Settings
         </h1>
+
         <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
           Manage your Trendit account, appearance, notifications, and calling permissions
         </p>
@@ -369,10 +571,12 @@ export const SettingsPage: React.FC = () => {
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-center gap-3.5 min-w-0">
               <UserAvatar user={userProfile} size="lg" />
+
               <div className="min-w-0">
                 <div className="text-base font-bold text-slate-900 dark:text-white truncate">
                   {userProfile.displayName}
                 </div>
+
                 <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
                   @{userProfile.handle}
                   {firebaseUser?.email ? ` · ${firebaseUser.email}` : ''}
@@ -396,6 +600,7 @@ export const SettingsPage: React.FC = () => {
                 <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Password & Security
                 </div>
+
                 <div className="text-xs text-slate-500 dark:text-slate-400">
                   Send a password reset email to {firebaseUser.email}
                 </div>
@@ -412,6 +617,7 @@ export const SettingsPage: React.FC = () => {
                 ) : (
                   <KeyRound className="w-3.5 h-3.5 text-violet-500" />
                 )}
+
                 <span>Reset Password</span>
               </button>
             </div>
@@ -421,7 +627,10 @@ export const SettingsPage: React.FC = () => {
 
       {/* Appearance */}
       <section className="rounded-3xl bg-white dark:bg-[#11141D] border border-slate-200/85 dark:border-slate-800/85 p-5 shadow-xs">
-        <h2 className="text-base font-bold text-slate-900 dark:text-white mb-1">Appearance</h2>
+        <h2 className="text-base font-bold text-slate-900 dark:text-white mb-1">
+          Appearance
+        </h2>
+
         <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
           Choose how Trendit looks across your feed, reels, and messages
         </p>
@@ -430,7 +639,6 @@ export const SettingsPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setTheme('light')}
-            onClick={() => setTheme('light')}
             className={`min-h-[54px] px-4 py-3 rounded-2xl border text-left flex items-center gap-3 transition-all ${
               theme === 'light'
                 ? 'border-violet-600 bg-violet-600/8 text-violet-700 dark:text-violet-300'
@@ -438,9 +646,12 @@ export const SettingsPage: React.FC = () => {
             }`}
           >
             <Sun className="w-5 h-5 text-amber-500 shrink-0" />
+
             <div>
               <div className="text-sm font-bold">Light Mode</div>
-              <div className="text-[11px] opacity-75">Crisp daylight canvas</div>
+              <div className="text-[11px] opacity-75">
+                Crisp daylight canvas
+              </div>
             </div>
           </button>
 
@@ -454,9 +665,12 @@ export const SettingsPage: React.FC = () => {
             }`}
           >
             <Moon className="w-5 h-5 text-violet-400 shrink-0" />
+
             <div>
               <div className="text-sm font-bold">Dark Mode</div>
-              <div className="text-[11px] opacity-75">Rich obsidian night theme</div>
+              <div className="text-[11px] opacity-75">
+                Rich obsidian night theme
+              </div>
             </div>
           </button>
         </div>
@@ -470,6 +684,7 @@ export const SettingsPage: React.FC = () => {
               <ShieldCheck className="w-4 h-4 text-emerald-500" />
               <span>Encrypted Storage & Backups</span>
             </h2>
+
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               Keep a protected local archive of your Trendit conversations.
             </p>
@@ -480,6 +695,7 @@ export const SettingsPage: React.FC = () => {
               <FolderOpen className="w-4 h-4 text-violet-500" />
               Trendit storage folder
             </div>
+
             <p className="text-[11px] text-slate-500 dark:text-slate-400 break-all">
               {backupStatus?.storagePath || 'Initialising secure storage…'}
             </p>
@@ -490,10 +706,12 @@ export const SettingsPage: React.FC = () => {
               <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Automatic encrypted backups
               </div>
+
               <div className="text-xs text-slate-500 dark:text-slate-400">
                 Backups run in the background when Android allows.
               </div>
             </div>
+
             <button
               type="button"
               role="switch"
@@ -513,7 +731,9 @@ export const SettingsPage: React.FC = () => {
             >
               <span
                 className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                  backupStatus?.enabled ? 'translate-x-5' : 'translate-x-0'
+                  backupStatus?.enabled
+                    ? 'translate-x-5'
+                    : 'translate-x-0'
                 }`}
               />
             </button>
@@ -526,12 +746,16 @@ export const SettingsPage: React.FC = () => {
             >
               Backup frequency
             </label>
+
             <select
               id="trendit-backup-frequency"
               value={String(backupStatus?.intervalDays ?? 1)}
               disabled={backupBusy || !backupStatus?.enabled}
               onChange={(event) =>
-                handleBackupSettingChange(true, Number(event.target.value))
+                handleBackupSettingChange(
+                  true,
+                  Number(event.target.value)
+                )
               }
               className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#171C29] px-3 text-sm text-slate-900 dark:text-slate-100"
             >
@@ -541,16 +765,17 @@ export const SettingsPage: React.FC = () => {
               <option value="90">Every 90 days</option>
             </select>
           </div>
-
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3 space-y-1">
             <div className="text-xs text-slate-500 dark:text-slate-400">
               Last successful backup
             </div>
+
             <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {backupStatus?.lastBackupAt
                 ? new Date(backupStatus.lastBackupAt).toLocaleString()
                 : 'No backup created yet'}
             </div>
+
             {backupStatus?.lastBackupFile && (
               <div className="text-[11px] text-slate-500 dark:text-slate-400 break-all">
                 {backupStatus.lastBackupFile}
@@ -569,7 +794,10 @@ export const SettingsPage: React.FC = () => {
             ) : (
               <HardDriveDownload className="w-4 h-4" />
             )}
-            <span>{backupBusy ? 'Working…' : 'Back Up Now'}</span>
+
+            <span>
+              {backupBusy ? 'Working…' : 'Back Up Now'}
+            </span>
           </button>
 
           <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
@@ -591,6 +819,7 @@ export const SettingsPage: React.FC = () => {
               <Cloud className="w-4 h-4 text-violet-500" />
               Google Drive Backup
             </h2>
+
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               Store password-protected Trendit backup archives in your private
               Google Drive app storage.
@@ -602,15 +831,22 @@ export const SettingsPage: React.FC = () => {
               <div className="text-sm font-semibold text-slate-900 dark:text-white">
                 Google Drive connection
               </div>
+
               <div className="text-xs text-slate-500 dark:text-slate-400">
-                {driveConnected ? 'Connected for this app session' : 'Not connected'}
+                {driveConnected
+                  ? 'Connected to Google Drive'
+                  : 'Not connected — connect to access your cloud backups'}
               </div>
             </div>
 
             <button
               type="button"
               disabled={driveBusy}
-              onClick={driveConnected ? handleDisconnectDrive : handleConnectDrive}
+              onClick={
+                driveConnected
+                  ? handleDisconnectDrive
+                  : handleConnectDrive
+              }
               className="min-h-[40px] px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-xs font-semibold text-white flex items-center gap-2 shrink-0"
             >
               {driveBusy ? (
@@ -620,6 +856,7 @@ export const SettingsPage: React.FC = () => {
               ) : (
                 <Link2 className="w-4 h-4" />
               )}
+
               {driveConnected ? 'Disconnect' : 'Connect Drive'}
             </button>
           </div>
@@ -633,15 +870,19 @@ export const SettingsPage: React.FC = () => {
                 >
                   Portable backup password
                 </label>
+
                 <input
                   id="trendit-drive-password"
                   type="password"
                   autoComplete="new-password"
                   value={drivePassword}
-                  onChange={(event) => setDrivePassword(event.target.value)}
+                  onChange={(event) =>
+                    setDrivePassword(event.target.value)
+                  }
                   placeholder="Create a strong backup password"
                   className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#171C29] px-3 text-sm text-slate-900 dark:text-slate-100"
                 />
+
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   Use at least 10 characters. Keep this password safe; it is
                   needed to restore the portable backup.
@@ -659,6 +900,7 @@ export const SettingsPage: React.FC = () => {
                 ) : (
                   <CloudUpload className="w-4 h-4" />
                 )}
+
                 Create & Upload Portable Backup
               </button>
 
@@ -666,12 +908,16 @@ export const SettingsPage: React.FC = () => {
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                   Your Drive backups
                 </h3>
+
                 <button
                   type="button"
                   disabled={driveBusy}
                   onClick={() =>
                     refreshDriveBackups().catch((error) =>
-                      showToast(error?.message || 'Could not load Drive backups.', 'error')
+                      showToast(
+                        error?.message || 'Could not load Drive backups.',
+                        'error'
+                      )
                     )
                   }
                   className="text-xs font-semibold text-violet-600 dark:text-violet-400 flex items-center gap-1.5"
@@ -696,9 +942,12 @@ export const SettingsPage: React.FC = () => {
                         <div className="text-sm font-semibold text-slate-900 dark:text-white break-all">
                           {backup.name}
                         </div>
+
                         <div className="text-[11px] text-slate-500 dark:text-slate-400">
                           {backup.modifiedTime
-                            ? new Date(backup.modifiedTime).toLocaleString()
+                            ? new Date(
+                                backup.modifiedTime
+                              ).toLocaleString()
                             : 'Date unavailable'}
                         </div>
                       </div>
@@ -707,7 +956,9 @@ export const SettingsPage: React.FC = () => {
                         <button
                           type="button"
                           disabled={driveBusy}
-                          onClick={() => handleDownloadDriveBackup(backup)}
+                          onClick={() =>
+                            handleDownloadDriveBackup(backup)
+                          }
                           className="min-h-[40px] rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5"
                         >
                           <CloudDownload className="w-3.5 h-3.5" />
@@ -717,7 +968,9 @@ export const SettingsPage: React.FC = () => {
                         <button
                           type="button"
                           disabled={driveBusy}
-                          onClick={() => handleDeleteDriveBackup(backup)}
+                          onClick={() =>
+                            handleDeleteDriveBackup(backup)
+                          }
                           className="min-h-[40px] rounded-lg border border-rose-500/30 text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-center justify-center gap-1.5"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -737,12 +990,15 @@ export const SettingsPage: React.FC = () => {
                   >
                     Restore password
                   </label>
+
                   <input
                     id="trendit-drive-restore-password"
                     type="password"
                     autoComplete="current-password"
                     value={restorePassword}
-                    onChange={(event) => setRestorePassword(event.target.value)}
+                    onChange={(event) =>
+                      setRestorePassword(event.target.value)
+                    }
                     placeholder="Password used when backup was created"
                     className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#171C29] px-3 text-sm text-slate-900 dark:text-slate-100"
                   />
@@ -751,8 +1007,12 @@ export const SettingsPage: React.FC = () => {
                     <button
                       key={`restore-${backup.id}`}
                       type="button"
-                      disabled={driveBusy || restorePassword.length < 10}
-                      onClick={() => handleRestoreDriveBackup(backup)}
+                      disabled={
+                        driveBusy || restorePassword.length < 10
+                      }
+                      onClick={() =>
+                        handleRestoreDriveBackup(backup)
+                      }
                       className="w-full min-h-[42px] rounded-xl border border-violet-500/30 text-xs font-semibold text-violet-700 dark:text-violet-300 flex items-center justify-center gap-2 disabled:opacity-40"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
@@ -782,6 +1042,7 @@ export const SettingsPage: React.FC = () => {
               <Bell className="w-4 h-4 text-violet-500" />
               <span>Notifications & Push Delivery</span>
             </h2>
+
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {pushDiag?.statusSummary ||
                 'In-app notifications sync live via Firestore.'}
@@ -804,7 +1065,10 @@ export const SettingsPage: React.FC = () => {
               onClick={handleEnablePush}
               className="min-h-[40px] px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:opacity-95 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
-              {pushBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {pushBusy && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              )}
+
               <span>Enable Device Push</span>
             </button>
           )}
@@ -816,6 +1080,7 @@ export const SettingsPage: React.FC = () => {
               <Info className="w-4 h-4 text-violet-500 shrink-0" />
               <span>Background Push Requirements</span>
             </div>
+
             <ul className="list-disc list-inside space-y-1 text-slate-500 dark:text-slate-400 leading-relaxed">
               {pushDiag.missingComponents.map((note, idx) => (
                 <li key={idx}>{note}</li>
@@ -850,6 +1115,7 @@ export const SettingsPage: React.FC = () => {
             ] as const
           ).map((item) => {
             const enabled = Boolean(prefs[item.key]);
+
             return (
               <div
                 key={item.key}
@@ -859,6 +1125,7 @@ export const SettingsPage: React.FC = () => {
                   <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     {item.title}
                   </div>
+
                   <div className="text-xs text-slate-500 dark:text-slate-400">
                     {item.desc}
                   </div>
@@ -869,7 +1136,9 @@ export const SettingsPage: React.FC = () => {
                   role="switch"
                   aria-checked={enabled}
                   disabled={savingPrefKey === item.key}
-                  onClick={() => handleTogglePreference(item.key)}
+                  onClick={() =>
+                    handleTogglePreference(item.key)
+                  }
                   className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
                     enabled
                       ? 'bg-violet-600'
@@ -895,6 +1164,7 @@ export const SettingsPage: React.FC = () => {
             <Camera className="w-4 h-4 text-electric-500" />
             <span>Voice & Video Calling</span>
           </h2>
+
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
             Verify camera and microphone access for 1-to-1 Agora calls
           </p>
@@ -913,8 +1183,11 @@ export const SettingsPage: React.FC = () => {
           ) : (
             <UserCheck className="w-4 h-4 text-violet-500" />
           )}
+
           <span>
-            {mediaVerified ? 'Permissions Ready' : 'Check Camera & Mic'}
+            {mediaVerified
+              ? 'Permissions Ready'
+              : 'Check Camera & Mic'}
           </span>
         </button>
       </section>
@@ -931,7 +1204,10 @@ export const SettingsPage: React.FC = () => {
           type="button"
           onClick={() => {
             openLiveSupportChat();
-            showToast('Opening Trendit Live Support chat...', 'info');
+            showToast(
+              'Opening Trendit Live Support chat...',
+              'info'
+            );
           }}
           className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#141824] hover:bg-slate-100 dark:hover:bg-slate-800/80 text-sm font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-2 transition-colors"
         >
