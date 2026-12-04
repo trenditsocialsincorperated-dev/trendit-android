@@ -1,43 +1,35 @@
 
 package com.trendit.app.storage;
 
+import android.content.Context;
 import android.util.Log;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.io.RandomAccessFile;
-import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
-import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.zip.CipherInputStream;
+import java.util.zip.CipherOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
-import javax.crypto.CipherInputStream;
-import javax.crypto.CipherOutputStream;
 import javax.crypto.SecretKey;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.PBEKeySpec;
 import javax.crypto.spec.SecretKeySpec;
 
-/**
- * Trendit encrypted backup engine.
- *
- * Backup format:
- * MAGIC | VERSION | ITERATIONS | SALT | IV | AES-GCM CIPHERTEXT
- *
- * The encrypted payload is a ZIP archive of the supplied backup directory.
- */
 public final class BackupEngine {
 
     private static final String TAG = "TrenditBackup";
@@ -52,413 +44,361 @@ public final class BackupEngine {
     private static final int SALT_SIZE = 16;
     private static final int IV_SIZE = 12;
     private static final int TAG_SIZE = 128;
-    private static final int HEADER_SIZE =
-            MAGIC.length + 4 + 4 + SALT_SIZE + IV_SIZE;
-
     private static final int BUFFER_SIZE = 64 * 1024;
     private static final int MIN_PASSWORD_LENGTH = 10;
 
-    private static final SecureRandom RANDOM = new SecureRandom();
+    private static final int MAX_ENTRIES = 10000;
+    private static final long MAX_ENTRY_SIZE = 512L * 1024L * 1024L;
+    private static final long MAX_TOTAL_SIZE = 2L * 1024L * 1024L * 1024L;
 
-    private BackupEngine() {
+    private BackupEngine() {}
+
+    public static void initialize(Context context) {
+        if (context == null) {
+            throw new IllegalArgumentException("Context is required.");
+        }
+
+        File backupDirectory = new File(
+                context.getFilesDir(),
+                "trendit-backups"
+        );
+
+        if (!backupDirectory.exists() && !backupDirectory.mkdirs()) {
+            Log.e(TAG, "Could not create backup directory.");
+        }
     }
 
     /**
-     * Creates an encrypted backup of a directory.
+     * Creates a portable password-protected backup.
      *
-     * @param sourceDirectory Directory containing Trendit backup data.
-     * @param destination Encrypted backup output file.
-     * @param password User-supplied backup password.
+     * Version 1 format:
+     * MAGIC | VERSION | ITERATIONS | SALT | IV | AES-GCM encrypted ZIP
      */
     public static void createBackup(
             File sourceDirectory,
             File destination,
             char[] password
-    ) throws IOException, GeneralSecurityException {
+    ) throws Exception {
 
         validatePassword(password);
 
-        if (sourceDirectory == null ||
-                !sourceDirectory.isDirectory()) {
-            throw new IOException("Backup source directory does not exist.");
-        }
-
-        if (destination == null) {
-            throw new IOException("Backup destination is invalid.");
+        if (sourceDirectory == null || destination == null) {
+            throw new IOException("Backup source or destination is missing.");
         }
 
         File source = sourceDirectory.getCanonicalFile();
         File output = destination.getCanonicalFile();
 
-        if (output.toPath().startsWith(source.toPath())) {
+        if (!source.exists() || !source.isDirectory()) {
+            throw new IOException("Backup source directory does not exist.");
+        }
+
+        if (isInside(output, source)) {
             throw new IOException(
-                    "Backup destination cannot be inside its source directory."
+                    "Backup destination cannot be inside the source directory."
             );
         }
 
         File parent = output.getParentFile();
 
-        if (parent == null || (!parent.exists() && !parent.mkdirs())) {
-            throw new IOException("Unable to create backup directory.");
+        if (parent == null) {
+            throw new IOException("Invalid backup destination.");
         }
+
+        if (!parent.exists() && !parent.mkdirs()) {
+            throw new IOException("Could not create backup directory.");
+        }
+
+        byte[] salt = randomBytes(SALT_SIZE);
+        byte[] iv = randomBytes(IV_SIZE);
 
         File temporary = new File(
                 parent,
                 output.getName() + ".tmp"
         );
 
-        byte[] salt = new byte[SALT_SIZE];
-        byte[] iv = new byte[IV_SIZE];
-
-        RANDOM.nextBytes(salt);
-        RANDOM.nextBytes(iv);
-
-        byte[] header = buildHeader(salt, iv);
-
         try {
             SecretKey key = deriveKey(password, salt, ITERATIONS);
 
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-
             cipher.init(
                     Cipher.ENCRYPT_MODE,
                     key,
                     new GCMParameterSpec(TAG_SIZE, iv)
             );
 
-            cipher.updateAAD(header);
-
             try (
-                    OutputStream fileOutput = new BufferedOutputStream(
-                            new FileOutputStream(temporary)
-                    )
+                    FileOutputStream fileOutput =
+                            new FileOutputStream(temporary);
+
+                    BufferedOutputStream bufferedOutput =
+                            new BufferedOutputStream(fileOutput);
+
+                    DataOutputStream header =
+                            new DataOutputStream(bufferedOutput)
             ) {
-                fileOutput.write(header);
+                header.write(MAGIC);
+                header.writeInt(VERSION);
+                header.writeInt(ITERATIONS);
+                header.write(salt);
+                header.write(iv);
+                header.flush();
 
                 try (
-                        CipherOutputStream encryptedOutput =
-                                new CipherOutputStream(fileOutput, cipher);
+                        CipherOutputStream encrypted =
+                                new CipherOutputStream(header, cipher);
 
-                        ZipOutputStream zipOutput =
-                                new ZipOutputStream(encryptedOutput)
+                        ZipOutputStream zip =
+                                new ZipOutputStream(encrypted)
                 ) {
-                    addDirectoryToZip(
-                            source,
-                            source,
-                            zipOutput
-                    );
+                    addDirectoryToZip(source, source, zip);
+                    zip.finish();
                 }
             }
 
             replaceFile(temporary, output);
 
-            Log.i(TAG, "Encrypted backup created successfully.");
-
-        } catch (IOException | GeneralSecurityException e) {
+        } catch (Exception error) {
             deleteQuietly(temporary);
-            throw e;
-
-        } finally {
-            Arrays.fill(salt, (byte) 0);
-            Arrays.fill(iv, (byte) 0);
+            throw error;
         }
     }
 
     /**
-     * Restores an encrypted backup into a directory.
-     *
-     * Existing destination data is preserved until the new backup
-     * has been fully decrypted and validated.
+     * Restores a password-protected backup into a destination directory.
+     * Existing destination data is preserved if restoration fails.
      */
     public static void restoreBackup(
             File backupFile,
             File destinationDirectory,
             char[] password
-    ) throws IOException, GeneralSecurityException {
+    ) throws Exception {
 
         validatePassword(password);
 
-        if (backupFile == null || !backupFile.isFile()) {
-            throw new IOException("Backup file does not exist.");
-        }
-
-        if (destinationDirectory == null) {
-            throw new IOException("Restore destination is invalid.");
+        if (backupFile == null || destinationDirectory == null) {
+            throw new IOException("Backup file or restore destination is missing.");
         }
 
         File backup = backupFile.getCanonicalFile();
         File destination = destinationDirectory.getCanonicalFile();
 
-        if (destination.toPath().startsWith(backup.toPath())) {
-            throw new IOException("Invalid restore destination.");
+        if (!backup.exists() || !backup.isFile()) {
+            throw new IOException("Backup file does not exist.");
+        }
+
+        if (isInside(backup, destination)) {
+            throw new IOException(
+                    "Backup file cannot be located inside the restore destination."
+            );
         }
 
         File parent = destination.getParentFile();
 
-        if (parent == null ||
-                (!parent.exists() && !parent.mkdirs())) {
-            throw new IOException("Unable to create restore directory.");
+        if (parent == null) {
+            throw new IOException("Invalid restore destination.");
+        }
+
+        if (!parent.exists() && !parent.mkdirs()) {
+            throw new IOException("Could not create restore parent directory.");
         }
 
         File staging = new File(
                 parent,
-                destination.getName() + ".trendit-staging"
+                destination.getName() + ".restore-staging"
         );
 
-        File rollback = new File(
+        File previous = new File(
                 parent,
-                destination.getName() + ".trendit-rollback"
-        );
-
-        File decryptedArchive = new File(
-                parent,
-                destination.getName() + ".trendit-restore.tmp"
+                destination.getName() + ".restore-previous"
         );
 
         deleteRecursively(staging);
-        deleteRecursively(rollback);
-        deleteQuietly(decryptedArchive);
+        deleteRecursively(previous);
+
+        if (!staging.mkdirs()) {
+            throw new IOException("Could not create restore staging directory.");
+        }
 
         try {
-            decryptBackup(
-                    backup,
-                    decryptedArchive,
-                    password
-            );
+            decryptBackup(backup, staging, password);
+            replaceDirectory(staging, destination, previous);
 
-            if (!staging.mkdirs()) {
-                throw new IOException("Unable to create restore staging directory.");
-            }
-
-            extractArchive(decryptedArchive, staging);
-
-            // Only replace the current destination after extraction
-            // and authenticated decryption have completed successfully.
-
-            boolean hadOriginal = destination.exists();
-
-            if (hadOriginal && !destination.renameTo(rollback)) {
-                throw new IOException(
-                        "Unable to preserve existing Trendit data."
-                );
-            }
-
-            if (!staging.renameTo(destination)) {
-
-                if (hadOriginal) {
-                    boolean restored = rollback.renameTo(destination);
-
-                    if (!restored) {
-                        throw new IOException(
-                                "Restore failed and rollback could not complete. "
-                                        + "Original data remains in: "
-                                        + rollback.getAbsolutePath()
-                        );
-                    }
-                }
-
-                throw new IOException("Unable to install restored backup.");
-            }
-
-            if (hadOriginal) {
-                deleteRecursively(rollback);
-            }
-
-            Log.i(TAG, "Backup restored successfully.");
-
-        } catch (IOException | GeneralSecurityException e) {
-
-            if (destination.exists() && rollback.exists()) {
-                // Do not overwrite a destination that may already
-                // contain the restored data.
-                Log.e(TAG, "Rollback directory retained for safety.");
-            }
-
-            throw e;
-
-        } finally {
+        } catch (Exception error) {
             deleteRecursively(staging);
-            deleteQuietly(decryptedArchive);
+            throw error;
+        } finally {
+            deleteQuietly(previous);
         }
     }
 
-    /**
-     * Decrypts into a temporary archive.
-     * Reading to EOF forces AES-GCM authentication to complete
-     * before any restored data is installed.
-     */
     private static void decryptBackup(
             File backup,
-            File output,
+            File staging,
             char[] password
-    ) throws IOException, GeneralSecurityException {
-
-        byte[] header = new byte[HEADER_SIZE];
-        byte[] salt = new byte[SALT_SIZE];
-        byte[] iv = new byte[IV_SIZE];
+    ) throws Exception {
 
         try (
-                InputStream input = new BufferedInputStream(
-                        new FileInputStream(backup)
-                )
+                FileInputStream fileInput = new FileInputStream(backup);
+                BufferedInputStream bufferedInput =
+                        new BufferedInputStream(fileInput);
+                DataInputStream header =
+                        new DataInputStream(bufferedInput)
         ) {
-
-            readFully(input, header);
+            byte[] magic = new byte[MAGIC.length];
+            header.readFully(magic);
 
             for (int i = 0; i < MAGIC.length; i++) {
-                if (header[i] != MAGIC[i]) {
-                    throw new IOException("Invalid Trendit backup file.");
+                if (magic[i] != MAGIC[i]) {
+                    throw new IOException("This is not a Trendit backup file.");
                 }
             }
 
-            int version = readInt(header, MAGIC.length);
-            int iterations = readInt(header, MAGIC.length + 4);
+            int version = header.readInt();
+            int iterations = header.readInt();
 
             if (version != VERSION) {
                 throw new IOException("Unsupported backup version.");
             }
 
             if (iterations < 100000 || iterations > 1000000) {
-                throw new IOException("Invalid encryption parameters.");
+                throw new IOException("Invalid backup encryption settings.");
             }
 
-            System.arraycopy(
-                    header,
-                    MAGIC.length + 8,
-                    salt,
-                    0,
-                    SALT_SIZE
-            );
+            byte[] salt = new byte[SALT_SIZE];
+            byte[] iv = new byte[IV_SIZE];
 
-            System.arraycopy(
-                    header,
-                    MAGIC.length + 8 + SALT_SIZE,
-                    iv,
-                    0,
-                    IV_SIZE
-            );
+            header.readFully(salt);
+            header.readFully(iv);
 
             SecretKey key = deriveKey(password, salt, iterations);
 
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-
             cipher.init(
                     Cipher.DECRYPT_MODE,
                     key,
                     new GCMParameterSpec(TAG_SIZE, iv)
             );
 
-            cipher.updateAAD(header);
-
             try (
                     CipherInputStream decrypted =
-                            new CipherInputStream(input, cipher);
+                            new CipherInputStream(header, cipher);
 
-                    OutputStream archive = new BufferedOutputStream(
-                            new FileOutputStream(output)
-                    )
+                    ZipInputStream zip =
+                            new ZipInputStream(decrypted)
             ) {
-
-                byte[] buffer = new byte[BUFFER_SIZE];
-                int count;
-
-                while ((count = decrypted.read(buffer)) != -1) {
-                    archive.write(buffer, 0, count);
+                extractArchive(zip, staging);
+            } catch (IOException error) {
+                if (hasBadTagCause(error)) {
+                    throw new IOException(
+                            "Incorrect password or damaged backup file.",
+                            error
+                    );
                 }
-
-                Arrays.fill(buffer, (byte) 0);
+                throw error;
             }
-
-        } catch (IOException e) {
-            deleteQuietly(output);
-
-            Throwable cause = e.getCause();
-
-            if (cause instanceof AEADBadTagException) {
-                throw new GeneralSecurityException(
-                        "Incorrect password or backup integrity check failed.",
-                        cause
-                );
-            }
-
-            throw e;
-
-        } finally {
-            Arrays.fill(header, (byte) 0);
-            Arrays.fill(salt, (byte) 0);
-            Arrays.fill(iv, (byte) 0);
+        } catch (AEADBadTagException error) {
+            throw new IOException(
+                    "Incorrect password or damaged backup file.",
+                    error
+            );
         }
     }
 
     private static void extractArchive(
-            File archive,
-            File staging
+            ZipInputStream zip,
+            File destination
     ) throws IOException {
 
-        String canonicalRoot =
-                staging.getCanonicalPath() + File.separator;
+        File canonicalRoot = destination.getCanonicalFile();
+        String rootPath = canonicalRoot.getPath() + File.separator;
 
-        try (
-                ZipInputStream zip = new ZipInputStream(
-                        new BufferedInputStream(
-                                new FileInputStream(archive)
-                        )
-                )
-        ) {
+        Set<String> seenEntries = new HashSet<>();
+        byte[] buffer = new byte[BUFFER_SIZE];
 
-            ZipEntry entry;
+        long totalBytes = 0;
+        int entryCount = 0;
 
-            while ((entry = zip.getNextEntry()) != null) {
+        ZipEntry entry;
 
-                File target = new File(staging, entry.getName());
+        while ((entry = zip.getNextEntry()) != null) {
+            entryCount++;
 
-                String canonicalTarget = target.getCanonicalPath();
+            if (entryCount > MAX_ENTRIES) {
+                throw new IOException("Backup contains too many files.");
+            }
 
-                if (!canonicalTarget.startsWith(canonicalRoot)) {
-                    throw new IOException(
-                            "Unsafe path detected in backup archive."
-                    );
+            String name = entry.getName();
+
+            if (name == null || name.trim().isEmpty()
+                    || name.startsWith("/")
+                    || name.startsWith("\\")
+                    || name.contains("\\")
+                    || name.matches("^[A-Za-z]:.*")) {
+                throw new IOException("Invalid backup entry path.");
+            }
+
+            String[] segments = name.split("/");
+
+            for (String segment : segments) {
+                if ("..".equals(segment) || ".".equals(segment)) {
+                    throw new IOException("Unsafe backup entry path.");
                 }
+            }
 
-                if (entry.isDirectory()) {
+            if (!seenEntries.add(name)) {
+                throw new IOException("Backup contains duplicate entries.");
+            }
 
-                    if (!target.exists() && !target.mkdirs()) {
-                        throw new IOException(
-                                "Unable to create restored directory."
-                        );
-                    }
+            File output = new File(canonicalRoot, name)
+                    .getCanonicalFile();
 
-                } else {
+            String outputPath = output.getPath();
 
-                    File targetParent = target.getParentFile();
+            if (!outputPath.equals(canonicalRoot.getPath())
+                    && !outputPath.startsWith(rootPath)) {
+                throw new IOException("Backup entry escapes restore directory.");
+            }
 
-                    if (targetParent == null ||
-                            (!targetParent.exists() &&
-                                    !targetParent.mkdirs())) {
-                        throw new IOException(
-                                "Unable to create restored file directory."
-                        );
-                    }
-
-                    try (
-                            OutputStream output = new BufferedOutputStream(
-                                    new FileOutputStream(target)
-                            )
-                    ) {
-
-                        byte[] buffer = new byte[BUFFER_SIZE];
-                        int count;
-
-                        while ((count = zip.read(buffer)) != -1) {
-                            output.write(buffer, 0, count);
-                        }
-
-                        Arrays.fill(buffer, (byte) 0);
-                    }
+            if (entry.isDirectory()) {
+                if (!output.exists() && !output.mkdirs()) {
+                    throw new IOException("Could not create restore directory.");
                 }
 
                 zip.closeEntry();
+                continue;
             }
+
+            File parent = output.getParentFile();
+
+            if (parent == null || (!parent.exists() && !parent.mkdirs())) {
+                throw new IOException("Could not create restore folder.");
+            }
+
+            long entryBytes = 0;
+
+            try (FileOutputStream fileOutput =
+                         new FileOutputStream(output)) {
+
+                int read;
+
+                while ((read = zip.read(buffer)) != -1) {
+                    entryBytes += read;
+                    totalBytes += read;
+
+                    if (entryBytes > MAX_ENTRY_SIZE) {
+                        throw new IOException("Backup file exceeds size limit.");
+                    }
+
+                    if (totalBytes > MAX_TOTAL_SIZE) {
+                        throw new IOException("Backup exceeds total size limit.");
+                    }
+
+                    fileOutput.write(buffer, 0, read);
+                }
+            }
+
+            zip.closeEntry();
         }
     }
 
@@ -471,33 +411,26 @@ public final class BackupEngine {
         File[] files = current.listFiles();
 
         if (files == null) {
-            throw new IOException(
-                    "Unable to read backup source directory: "
-                            + current.getAbsolutePath()
-            );
+            throw new IOException("Could not read backup source directory.");
         }
 
-        Arrays.sort(files, (a, b) ->
-                a.getName().compareTo(b.getName())
-        );
-
         for (File file : files) {
-
             if (file.isSymbolicLink()) {
-                throw new IOException(
-                        "Symbolic links are not supported in backups."
-                );
+                throw new IOException("Symbolic links are not supported in backups.");
             }
 
-            String relative = root.toPath()
-                    .relativize(file.toPath())
-                    .toString()
-                    .replace(File.separatorChar, '/');
+            String relative = root.toURI()
+                    .relativize(file.toURI())
+                    .getPath();
+
+            if (relative.isEmpty()) {
+                continue;
+            }
 
             if (file.isDirectory()) {
-
-                ZipEntry directoryEntry =
-                        new ZipEntry(relative + "/");
+                ZipEntry directoryEntry = new ZipEntry(
+                        relative.endsWith("/") ? relative : relative + "/"
+                );
 
                 zip.putNextEntry(directoryEntry);
                 zip.closeEntry();
@@ -505,21 +438,16 @@ public final class BackupEngine {
                 addDirectoryToZip(root, file, zip);
 
             } else if (file.isFile()) {
+                ZipEntry fileEntry = new ZipEntry(relative);
+                zip.putNextEntry(fileEntry);
 
-                zip.putNextEntry(new ZipEntry(relative));
-
-                try (InputStream input = new BufferedInputStream(
-                        new FileInputStream(file)
-                )) {
-
+                try (FileInputStream input = new FileInputStream(file)) {
                     byte[] buffer = new byte[BUFFER_SIZE];
-                    int count;
+                    int read;
 
-                    while ((count = input.read(buffer)) != -1) {
-                        zip.write(buffer, 0, count);
+                    while ((read = input.read(buffer)) != -1) {
+                        zip.write(buffer, 0, read);
                     }
-
-                    Arrays.fill(buffer, (byte) 0);
                 }
 
                 zip.closeEntry();
@@ -541,137 +469,123 @@ public final class BackupEngine {
         );
 
         try {
-            SecretKeyFactory factory =
-                    SecretKeyFactory.getInstance(
-                            "PBKDF2WithHmacSHA256"
-                    );
+            SecretKeyFactory factory = SecretKeyFactory.getInstance(
+                    "PBKDF2WithHmacSHA256"
+            );
 
-            byte[] key = factory.generateSecret(spec).getEncoded();
+            byte[] encoded = factory.generateSecret(spec).getEncoded();
 
             try {
-                return new SecretKeySpec(key, "AES");
+                return new SecretKeySpec(encoded, "AES");
             } finally {
-                Arrays.fill(key, (byte) 0);
+                java.util.Arrays.fill(encoded, (byte) 0);
             }
-
         } finally {
             spec.clearPassword();
         }
     }
 
-    private static byte[] buildHeader(
-            byte[] salt,
-            byte[] iv
-    ) {
+    private static void validatePassword(char[] password)
+            throws IOException {
 
-        byte[] header = new byte[HEADER_SIZE];
-
-        System.arraycopy(
-                MAGIC, 0, header, 0, MAGIC.length
-        );
-
-        writeInt(header, MAGIC.length, VERSION);
-        writeInt(header, MAGIC.length + 4, ITERATIONS);
-
-        System.arraycopy(
-                salt, 0, header, MAGIC.length + 8, SALT_SIZE
-        );
-
-        System.arraycopy(
-                iv,
-                0,
-                header,
-                MAGIC.length + 8 + SALT_SIZE,
-                IV_SIZE
-        );
-
-        return header;
-    }
-
-    private static void validatePassword(
-            char[] password
-    ) {
-
-        if (password == null ||
-                password.length < MIN_PASSWORD_LENGTH) {
-            throw new IllegalArgumentException(
+        if (password == null || password.length < MIN_PASSWORD_LENGTH) {
+            throw new IOException(
                     "Backup password must contain at least 10 characters."
             );
         }
     }
 
-    private static void readFully(
-            InputStream input,
-            byte[] buffer
-    ) throws IOException {
+    private static byte[] randomBytes(int length) {
+        byte[] result = new byte[length];
+        new SecureRandom().nextBytes(result);
+        return result;
+    }
 
-        int offset = 0;
+    private static boolean isInside(File candidate, File directory)
+            throws IOException {
 
-        while (offset < buffer.length) {
-            int count = input.read(
-                    buffer,
-                    offset,
-                    buffer.length - offset
-            );
+        String candidatePath = candidate.getCanonicalPath();
+        String directoryPath = directory.getCanonicalPath();
 
-            if (count == -1) {
-                throw new IOException("Backup file is incomplete.");
+        return candidatePath.equals(directoryPath)
+                || candidatePath.startsWith(
+                        directoryPath + File.separator
+                );
+    }
+
+    private static boolean hasBadTagCause(Throwable error) {
+        Throwable current = error;
+
+        while (current != null) {
+            if (current instanceof AEADBadTagException) {
+                return true;
             }
 
-            offset += count;
+            current = current.getCause();
         }
+
+        return false;
     }
 
-    private static int readInt(
-            byte[] bytes,
-            int offset
-    ) {
+    private static void replaceFile(File temporary, File destination)
+            throws IOException {
 
-        return ((bytes[offset] & 0xff) << 24)
-                | ((bytes[offset + 1] & 0xff) << 16)
-                | ((bytes[offset + 2] & 0xff) << 8)
-                | (bytes[offset + 3] & 0xff);
-    }
+        File parent = destination.getParentFile();
 
-    private static void writeInt(
-            byte[] bytes,
-            int offset,
-            int value
-    ) {
+        File previous = new File(
+                parent,
+                destination.getName() + ".previous"
+        );
 
-        bytes[offset] = (byte) (value >>> 24);
-        bytes[offset + 1] = (byte) (value >>> 16);
-        bytes[offset + 2] = (byte) (value >>> 8);
-        bytes[offset + 3] = (byte) value;
-    }
+        deleteQuietly(previous);
 
-    private static void replaceFile(
-            File temporary,
-            File destination
-    ) throws IOException {
+        boolean hadPrevious = destination.exists();
 
-        if (destination.exists() && !destination.delete()) {
-            throw new IOException(
-                    "Unable to replace existing backup."
-            );
+        if (hadPrevious && !destination.renameTo(previous)) {
+            throw new IOException("Could not preserve the previous backup.");
         }
 
         if (!temporary.renameTo(destination)) {
-            throw new IOException(
-                    "Unable to finalize encrypted backup."
-            );
+            if (hadPrevious && !previous.renameTo(destination)) {
+                Log.e(TAG, "Could not restore previous backup after replacement failure.");
+            }
+
+            throw new IOException("Could not finalize backup file.");
         }
+
+        deleteQuietly(previous);
+    }
+
+    private static void replaceDirectory(
+            File staging,
+            File destination,
+            File previous
+    ) throws IOException {
+
+        boolean hadPrevious = destination.exists();
+
+        if (hadPrevious && !destination.renameTo(previous)) {
+            throw new IOException("Could not preserve existing restore data.");
+        }
+
+        if (!staging.renameTo(destination)) {
+            if (hadPrevious && !previous.renameTo(destination)) {
+                Log.e(TAG, "Could not restore previous data after failed restore.");
+            }
+
+            throw new IOException("Could not finalize restored data.");
+        }
+
+        deleteRecursively(previous);
     }
 
     private static void deleteQuietly(File file) {
-
-        if (file != null && file.exists()) {
-            file.delete();
+        if (file != null && file.exists() && !file.delete()) {
+            Log.w(TAG, "Could not delete temporary file: " + file.getName());
         }
     }
 
     private static void deleteRecursively(File file) {
-
         if (file == null || !file.exists()) {
             return;
         }
@@ -684,6 +598,8 @@ public final class BackupEngine {
             }
         }
 
-        file.delete();
+        if (!file.delete()) {
+            Log.w(TAG, "Could not delete: " + file.getAbsolutePath());
+        }
     }
 }
