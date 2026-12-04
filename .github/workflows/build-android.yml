@@ -19,7 +19,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install dependencies
         run: npm install
@@ -65,8 +64,7 @@ jobs:
           fi
 
           mkdir -p android/app
-          printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON" \
-            > android/app/google-services.json
+          printf '%s' "$FIREBASE_GOOGLE_SERVICES_JSON" > android/app/google-services.json
 
           python3 -m json.tool android/app/google-services.json > /dev/null
           echo "Firebase Android configuration installed."
@@ -99,16 +97,10 @@ jobs:
 
           if missing:
               marker = "</manifest>"
-
               if marker not in text:
                   raise SystemExit("AndroidManifest.xml does not contain </manifest>.")
 
-              text = text.replace(
-                  marker,
-                  "\n".join(missing) + "\n" + marker,
-                  1
-              )
-
+              text = text.replace(marker, "\n".join(missing) + "\n" + marker, 1)
               manifest.write_text(text)
 
           print("Android permissions configured.")
@@ -134,30 +126,21 @@ jobs:
               except Exception:
                   continue
 
-              found = re.findall(
+              matches.extend(re.findall(
                   r'https://i\.postimg\.cc/[^"\']*IMG-20260902-WA0001\.jpg',
                   content
-              )
-
-              matches.extend(found)
+              ))
 
           if not matches:
-              raise SystemExit(
-                  "Could not find the existing Trendit logo URL in HTML files."
-              )
+              raise SystemExit("Could not find the existing Trendit logo URL in HTML files.")
 
-          logo_url = matches[0]
-          Path("/tmp/trendit_logo_url").write_text(logo_url)
-
+          Path("/tmp/trendit_logo_url").write_text(matches[0])
           print("Found the existing Trendit logo.")
           PY
 
           LOGO_URL="$(cat /tmp/trendit_logo_url)"
 
-          curl -L --fail --retry 3 --retry-delay 2 \
-            "$LOGO_URL" \
-            -o /tmp/trendit-logo.jpg
-
+          curl -L --fail --retry 3 --retry-delay 2 "$LOGO_URL" -o /tmp/trendit-logo.jpg
           test -s /tmp/trendit-logo.jpg
 
           RES="android/app/src/main/res"
