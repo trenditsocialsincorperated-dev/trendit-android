@@ -1,628 +1,539 @@
 
 package com.trendit.app.storage;
 
-import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
 import android.util.Log;
 
-import androidx.annotation.NonNull;
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
 
-import com.facebook.react.bridge.Arguments;
-import com.facebook.react.bridge.Promise;
-import com.facebook.react.bridge.ReactApplicationContext;
-import com.facebook.react.bridge.ReactContextBaseJavaModule;
-import com.facebook.react.bridge.ReactMethod;
-import com.facebook.react.bridge.WritableArray;
-import com.facebook.react.bridge.WritableMap;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.util.Arrays;
-import java.util.List;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.util.Date;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public final class TrenditStoragePlugin
-        extends ReactContextBaseJavaModule {
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 
-    private static final String TAG = "TrenditStoragePlugin";
+@CapacitorPlugin(name = "TrenditStorage")
+public final class TrenditStoragePlugin extends Plugin {
 
-    private final ReactApplicationContext reactContext;
-    private final DriveBackupClient driveClient;
-    private final ExecutorService executor;
+    private static final String TAG = "TrenditStorage";
 
-    public TrenditStoragePlugin(
-            ReactApplicationContext context
-    ) {
-        super(context);
-        reactContext = context;
-        driveClient = new DriveBackupClient(context);
-        executor = Executors.newSingleThreadExecutor();
-    }
+    private static final String PREFS = "trendit_backup_preferences";
+    private static final String PREF_AUTO = "automatic_enabled";
+    private static final String PREF_FREQUENCY = "frequency_days";
+    private static final String PREF_LAST_BACKUP = "last_backup_time";
 
-    @NonNull
+    private static final String KEYSTORE_PROVIDER = "AndroidKeyStore";
+    private static final String ARCHIVE_KEY_ALIAS = "trendit_private_chat_archive_v1";
+
+    private static final int GCM_TAG_BITS = 128;
+    private static final int GCM_IV_BYTES = 12;
+
+    private ExecutorService executor;
+
+    private File sourceDirectory;
+    private File backupDirectory;
+    private File archiveDirectory;
+
     @Override
-    public String getName() {
-        return "TrenditStorage";
-    }
+    public void load() {
+        super.load();
 
-    // ---------------------------------------------------------
-    // GOOGLE ACCOUNT SETTINGS
-    // ---------------------------------------------------------
+        executor = Executors.newSingleThreadExecutor();
 
-    @ReactMethod
-    public void setTrenditGoogleAccount(
-            String email,
-            Promise promise
-    ) {
-        if (!validEmail(email, promise)) return;
-
-        driveClient.setTrenditGoogleAccount(email.trim());
-        promise.resolve(true);
-    }
-
-    @ReactMethod
-    public void setBackupAccount(
-            String email,
-            Promise promise
-    ) {
-        if (!validEmail(email, promise)) return;
-
-        driveClient.setDedicatedBackupAccount(email.trim());
-        promise.resolve(true);
-    }
-
-    @ReactMethod
-    public void useTrenditGoogleAccount(Promise promise) {
-        driveClient.clearDedicatedBackupAccount();
-        promise.resolve(true);
-    }
-
-    @ReactMethod
-    public void getBackupAccount(Promise promise) {
         try {
-            DriveBackupClient.AccountInfo account =
-                    driveClient.getSelectedAccount();
-
-            WritableMap result = Arguments.createMap();
-
-            if (account == null) {
-                result.putBoolean("configured", false);
-            } else {
-                result.putBoolean("configured", true);
-                result.putString("email", account.email);
-                result.putBoolean("dedicated", account.dedicatedAccount);
-                result.putString(
-                        "source",
-                        account.dedicatedAccount
-                                ? "dedicated"
-                                : "trendit_google"
-                );
-            }
-
-            promise.resolve(result);
-        } catch (Exception e) {
-            promise.reject("ACCOUNT_ERROR", e);
+            initializeDirectories(getContext());
+        } catch (Exception error) {
+            Log.e(TAG, "Storage initialization failed.", error);
         }
     }
 
-    @ReactMethod
-    public void disconnectBackupAccount(Promise promise) {
-        driveClient.disconnectBackupAccount();
-        promise.resolve(true);
-    }
+    private synchronized void initializeDirectories(Context context)
+            throws Exception {
 
-    // ---------------------------------------------------------
-    // LOCAL ENCRYPTED BACKUPS
-    // ---------------------------------------------------------
+        File root = context.getFilesDir();
 
-    @ReactMethod
-    public void createLocalBackup(
-            String password,
-            Promise promise
-    ) {
-        if (!validPassword(password, promise)) return;
-
-        executor.execute(() -> {
-            char[] secret = password.toCharArray();
-
-            try {
-                File source = getBackupSourceDirectory();
-
-                if (!source.exists() || !source.isDirectory()) {
-                    throw new IllegalStateException(
-                            "Trendit backup source is unavailable."
-                    );
-                }
-
-                File destination = new File(
-                        getBackupDirectory(),
-                        "trendit-local-" +
-                                System.currentTimeMillis() +
-                                ".tdrivebackup"
-                );
-
-                BackupEngine.createBackup(
-                        source,
-                        destination,
-                        secret
-                );
-
-                WritableMap result = Arguments.createMap();
-                result.putBoolean("success", true);
-                result.putString("fileName", destination.getName());
-                result.putString("location", "private");
-                result.putLong("size", destination.length());
-
-                promise.resolve(result);
-
-            } catch (Exception e) {
-                Log.e(TAG, "Local backup failed", e);
-                promise.reject(
-                        "BACKUP_FAILED",
-                        "Unable to create encrypted local backup.",
-                        e
-                );
-            } finally {
-                Arrays.fill(secret, '\0');
-            }
-        });
-    }
-
-    @ReactMethod
-    public void restoreLocalBackup(
-            String fileName,
-            String password,
-            Promise promise
-    ) {
-        if (!validPassword(password, promise)) return;
-        if (!validLocalFilename(fileName, promise)) return;
-
-        executor.execute(() -> {
-            char[] secret = password.toCharArray();
-
-            try {
-                File backup = new File(getBackupDirectory(), fileName);
-
-                if (!backup.isFile()) {
-                    throw new IllegalArgumentException(
-                            "Backup file does not exist."
-                    );
-                }
-
-                BackupEngine.restoreBackup(
-                        backup,
-                        getBackupSourceDirectory(),
-                        secret
-                );
-
-                promise.resolve(true);
-
-            } catch (Exception e) {
-                Log.e(TAG, "Local restore failed", e);
-                promise.reject(
-                        "RESTORE_FAILED",
-                        "Unable to restore encrypted backup.",
-                        e
-                );
-            } finally {
-                Arrays.fill(secret, '\0');
-            }
-        });
-    }
-
-    @ReactMethod
-    public void listLocalBackups(Promise promise) {
-        try {
-            File[] files = getBackupDirectory().listFiles(
-                    (directory, name) ->
-                            name.endsWith(".tdrivebackup")
-            );
-
-            WritableArray results = Arguments.createArray();
-
-            if (files != null) {
-                for (File file : files) {
-                    WritableMap item = Arguments.createMap();
-                    item.putString("name", file.getName());
-                    item.putLong("size", file.length());
-                    item.putLong("modified", file.lastModified());
-                    results.pushMap(item);
-                }
-            }
-
-            promise.resolve(results);
-        } catch (Exception e) {
-            promise.reject("LIST_FAILED", e);
-        }
-    }
-
-    @ReactMethod
-    public void deleteLocalBackup(
-            String fileName,
-            Promise promise
-    ) {
-        if (!validLocalFilename(fileName, promise)) return;
-
-        File file = new File(getBackupDirectory(), fileName);
-
-        if (!file.isFile()) {
-            promise.reject("NOT_FOUND", "Backup file does not exist.");
-            return;
-        }
-
-        promise.resolve(file.delete());
-    }
-
-    // ---------------------------------------------------------
-    // GOOGLE DRIVE AUTHORIZATION
-    // ---------------------------------------------------------
-
-    @ReactMethod
-    public void authorizeDriveAccess(Promise promise) {
-        Activity activity = getCurrentActivity();
-
-        if (activity == null) {
-            promise.reject(
-                    "NO_ACTIVITY",
-                    "Open Trendit before connecting Google Drive."
-            );
-            return;
-        }
-
-        if (driveClient.getSelectedAccount() == null) {
-            promise.reject(
-                    "NO_BACKUP_ACCOUNT",
-                    "Select a Google backup account first."
-            );
-            return;
-        }
-
-        driveClient.requestDriveAccess(
-                activity,
-                new DriveBackupClient.Callback<String>() {
-                    @Override
-                    public void onSuccess(String token) {
-                        // The token is intentionally not persisted.
-                        promise.resolve(true);
-                    }
-
-                    @Override
-                    public void onError(Exception error) {
-                        promise.reject(
-                                "DRIVE_AUTH_FAILED",
-                                error.getMessage(),
-                                error
-                        );
-                    }
-                }
-        );
-    }
-
-    // ---------------------------------------------------------
-    // GOOGLE DRIVE UPLOAD
-    // ---------------------------------------------------------
-
-    @ReactMethod
-    public void uploadLocalBackupToDrive(
-            String fileName,
-            Promise promise
-    ) {
-        if (!validLocalFilename(fileName, promise)) return;
-
-        File backup = new File(getBackupDirectory(), fileName);
-
-        if (!backup.isFile()) {
-            promise.reject("NOT_FOUND", "Local backup does not exist.");
-            return;
-        }
-
-        withDriveAccess(promise, token ->
-                driveClient.uploadBackup(
-                        token,
-                        backup,
-                        new DriveBackupClient.Callback<DriveBackupClient.BackupFile>() {
-                            @Override
-                            public void onSuccess(
-                                    DriveBackupClient.BackupFile file
-                            ) {
-                                WritableMap result = Arguments.createMap();
-                                result.putBoolean("success", true);
-                                result.putString("id", file.id);
-                                result.putString("name", file.name);
-                                result.putString("createdTime", file.createdTime);
-                                result.putLong("size", file.size);
-                                promise.resolve(result);
-                            }
-
-                            @Override
-                            public void onError(Exception error) {
-                                promise.reject("DRIVE_UPLOAD_FAILED", error);
-                            }
-                        }
-                )
-        );
-    }
-
-    // ---------------------------------------------------------
-    // GOOGLE DRIVE LIST
-    // ---------------------------------------------------------
-
-    @ReactMethod
-    public void listDriveBackups(Promise promise) {
-        withDriveAccess(promise, token ->
-                driveClient.listBackups(
-                        token,
-                        new DriveBackupClient.Callback<List<DriveBackupClient.BackupFile>>() {
-                            @Override
-                            public void onSuccess(
-                                    List<DriveBackupClient.BackupFile> files
-                            ) {
-                                WritableArray results = Arguments.createArray();
-
-                                for (DriveBackupClient.BackupFile file : files) {
-                                    WritableMap item = Arguments.createMap();
-                                    item.putString("id", file.id);
-                                    item.putString("name", file.name);
-                                    item.putString("createdTime", file.createdTime);
-                                    item.putLong("size", file.size);
-                                    results.pushMap(item);
-                                }
-
-                                promise.resolve(results);
-                            }
-
-                            @Override
-                            public void onError(Exception error) {
-                                promise.reject("DRIVE_LIST_FAILED", error);
-                            }
-                        }
-                )
-        );
-    }
-
-    // ---------------------------------------------------------
-    // GOOGLE DRIVE DOWNLOAD
-    // ---------------------------------------------------------
-
-    @ReactMethod
-    public void downloadDriveBackup(
-            String fileId,
-            String fileName,
-            Promise promise
-    ) {
-        if (fileId == null || fileId.trim().isEmpty()) {
-            promise.reject("INVALID_FILE_ID", "A Drive file ID is required.");
-            return;
-        }
-
-        if (!validLocalFilename(fileName, promise)) return;
-
-        File destination = new File(getBackupDirectory(), fileName);
-
-        withDriveAccess(promise, token ->
-                driveClient.downloadBackup(
-                        token,
-                        fileId,
-                        destination,
-                        new DriveBackupClient.Callback<File>() {
-                            @Override
-                            public void onSuccess(File file) {
-                                WritableMap result = Arguments.createMap();
-                                result.putBoolean("success", true);
-                                result.putString("name", file.getName());
-                                result.putLong("size", file.length());
-                                promise.resolve(result);
-                            }
-
-                            @Override
-                            public void onError(Exception error) {
-                                promise.reject("DRIVE_DOWNLOAD_FAILED", error);
-                            }
-                        }
-                )
-        );
-    }
-
-    // ---------------------------------------------------------
-    // GOOGLE DRIVE RESTORE
-    // ---------------------------------------------------------
-
-    @ReactMethod
-    public void restoreDriveBackup(
-            String fileId,
-            String fileName,
-            String password,
-            Promise promise
-    ) {
-        if (!validPassword(password, promise)) return;
-
-        if (fileId == null || fileId.trim().isEmpty()) {
-            promise.reject("INVALID_FILE_ID", "A Drive file ID is required.");
-            return;
-        }
-
-        if (!validLocalFilename(fileName, promise)) return;
-
-        withDriveAccess(promise, token ->
-                driveClient.downloadBackup(
-                        token,
-                        fileId,
-                        new File(getBackupDirectory(), fileName),
-                        new DriveBackupClient.Callback<File>() {
-                            @Override
-                            public void onSuccess(File backup) {
-                                executor.execute(() -> {
-                                    char[] secret = password.toCharArray();
-
-                                    try {
-                                        BackupEngine.restoreBackup(
-                                                backup,
-                                                getBackupSourceDirectory(),
-                                                secret
-                                        );
-
-                                        promise.resolve(true);
-                                    } catch (Exception e) {
-                                        Log.e(TAG, "Drive restore failed", e);
-                                        promise.reject(
-                                                "DRIVE_RESTORE_FAILED",
-                                                "Unable to restore Drive backup.",
-                                                e
-                                        );
-                                    } finally {
-                                        Arrays.fill(secret, '\0');
-                                    }
-                                });
-                            }
-
-                            @Override
-                            public void onError(Exception error) {
-                                promise.reject("DRIVE_DOWNLOAD_FAILED", error);
-                            }
-                        }
-                )
-        );
-    }
-
-    // ---------------------------------------------------------
-    // GOOGLE DRIVE DELETE
-    // ---------------------------------------------------------
-
-    @ReactMethod
-    public void deleteDriveBackup(
-            String fileId,
-            Promise promise
-    ) {
-        if (fileId == null || fileId.trim().isEmpty()) {
-            promise.reject("INVALID_FILE_ID", "A Drive file ID is required.");
-            return;
-        }
-
-        withDriveAccess(promise, token ->
-                driveClient.deleteBackup(
-                        token,
-                        fileId,
-                        new DriveBackupClient.Callback<Boolean>() {
-                            @Override
-                            public void onSuccess(Boolean deleted) {
-                                promise.resolve(deleted);
-                            }
-
-                            @Override
-                            public void onError(Exception error) {
-                                promise.reject("DRIVE_DELETE_FAILED", error);
-                            }
-                        }
-                )
-        );
-    }
-
-    // ---------------------------------------------------------
-    // INTERNAL HELPERS
-    // ---------------------------------------------------------
-
-    private interface DriveOperation {
-        void run(String token);
-    }
-
-    private void withDriveAccess(
-            Promise promise,
-            DriveOperation operation
-    ) {
-        Activity activity = getCurrentActivity();
-
-        if (activity == null) {
-            promise.reject("NO_ACTIVITY", "Trendit has no active Activity.");
-            return;
-        }
-
-        if (driveClient.getSelectedAccount() == null) {
-            promise.reject(
-                    "NO_BACKUP_ACCOUNT",
-                    "No Google backup account is configured."
-            );
-            return;
-        }
-
-        driveClient.requestDriveAccess(
-                activity,
-                new DriveBackupClient.Callback<String>() {
-                    @Override
-                    public void onSuccess(String token) {
-                        operation.run(token);
-                    }
-
-                    @Override
-                    public void onError(Exception error) {
-                        promise.reject("DRIVE_AUTH_FAILED", error);
-                    }
-                }
-        );
-    }
-
-    private boolean validEmail(String email, Promise promise) {
-        if (email == null ||
-                !android.util.Patterns.EMAIL_ADDRESS
-                        .matcher(email.trim()).matches()) {
-            promise.reject("INVALID_EMAIL", "A valid email address is required.");
-            return false;
-        }
-        return true;
-    }
-
-    private boolean validPassword(String password, Promise promise) {
-        if (password == null || password.length() < 10) {
-            promise.reject(
-                    "INVALID_PASSWORD",
-                    "Backup password must contain at least 10 characters."
-            );
-            return false;
-        }
-        return true;
-    }
-
-    private boolean validLocalFilename(String name, Promise promise) {
-        if (name == null ||
-                !name.matches("trendit-local-[0-9]+\\.tdrivebackup")) {
-            promise.reject("INVALID_FILE", "Invalid Trendit backup filename.");
-            return false;
-        }
-        return true;
-    }
-
-    private File getBackupSourceDirectory() {
-        File source = new File(
-                reactContext.getFilesDir(),
+        sourceDirectory = new File(
+                root,
                 "trendit-backup-source"
         );
 
-        if (!source.exists() && !source.mkdirs()) {
-            throw new IllegalStateException(
-                    "Could not create Trendit backup source directory."
-            );
-        }
-
-        return source;
-    }
-
-    private File getBackupDirectory() {
-        File directory = new File(
-                reactContext.getFilesDir(),
-                "Trendit/Backups"
+        backupDirectory = new File(
+                root,
+                "trendit-backups"
         );
 
+        archiveDirectory = new File(
+                sourceDirectory,
+                "private-chat-archives"
+        );
+
+        createDirectory(sourceDirectory);
+        createDirectory(backupDirectory);
+        createDirectory(archiveDirectory);
+
+        BackupEngine.initialize(context);
+    }
+
+    private void createDirectory(File directory) throws Exception {
         if (!directory.exists() && !directory.mkdirs()) {
-            throw new IllegalStateException(
-                    "Could not create Trendit backup directory."
+            throw new Exception(
+                    "Could not create directory: " + directory.getName()
             );
         }
 
-        return directory;
+        if (!directory.isDirectory()) {
+            throw new Exception(
+                    "Storage path is not a directory: " + directory.getName()
+            );
+        }
+    }
+
+    private void runAsync(
+            PluginCall call,
+            Runnable operation
+    ) {
+        if (executor == null || executor.isShutdown()) {
+            call.reject("Trendit storage is not initialized.");
+            return;
+        }
+
+        executor.execute(() -> {
+            try {
+                operation.run();
+            } catch (Exception error) {
+                Log.e(TAG, "Storage operation failed.", error);
+                call.reject(
+                        error.getMessage() == null
+                                ? "Storage operation failed."
+                                : error.getMessage(),
+                        error
+                );
+            }
+        });
+    }
+
+    @PluginMethod
+    public void initializeTrenditStorage(PluginCall call) {
+        runAsync(call, () -> {
+            initializeDirectories(getContext());
+
+            SharedPreferences preferences =
+                    getContext().getSharedPreferences(
+                            PREFS,
+                            Context.MODE_PRIVATE
+                    );
+
+            int frequency = preferences.getInt(PREF_FREQUENCY, 1);
+            boolean automatic = preferences.getBoolean(PREF_AUTO, true);
+
+            JSObject result = new JSObject();
+            result.put("automaticEnabled", automatic);
+            result.put("frequencyDays", frequency);
+            result.put(
+                    "lastBackupTime",
+                    preferences.getLong(PREF_LAST_BACKUP, 0L)
+            );
+            result.put(
+                    "nextBackupTime",
+                    calculateNextBackup(
+                            preferences.getLong(PREF_LAST_BACKUP, 0L),
+                            frequency,
+                            automatic
+                    )
+            );
+            result.put("storagePath", sourceDirectory.getAbsolutePath());
+            result.put("backupCount", countBackupFiles());
+
+            call.resolve(result);
+        });
+    }
+
+    @PluginMethod
+    public void isTrenditNativeStorageAvailable(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("available", true);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void updateTrenditBackupSettings(PluginCall call) {
+        Boolean automatic = call.getBoolean("automaticEnabled");
+        Integer frequency = call.getInt("frequencyDays");
+
+        if (automatic == null) {
+            call.reject("automaticEnabled is required.");
+            return;
+        }
+
+        if (frequency == null
+                || (frequency != 1
+                && frequency != 7
+                && frequency != 30
+                && frequency != 90)) {
+            call.reject("Backup frequency must be 1, 7, 30, or 90 days.");
+            return;
+        }
+
+        SharedPreferences preferences =
+                getContext().getSharedPreferences(
+                        PREFS,
+                        Context.MODE_PRIVATE
+                );
+
+        preferences.edit()
+                .putBoolean(PREF_AUTO, automatic)
+                .putInt(PREF_FREQUENCY, frequency)
+                .apply();
+
+        JSObject result = new JSObject();
+        result.put("automaticEnabled", automatic);
+        result.put("frequencyDays", frequency);
+        result.put(
+                "lastBackupTime",
+                preferences.getLong(PREF_LAST_BACKUP, 0L)
+        );
+        result.put(
+                "nextBackupTime",
+                calculateNextBackup(
+                        preferences.getLong(PREF_LAST_BACKUP, 0L),
+                        frequency,
+                        automatic
+                )
+        );
+        result.put("storagePath", sourceDirectory.getAbsolutePath());
+        result.put("backupCount", countBackupFiles());
+
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void createLocalBackup(PluginCall call) {
+        String password = call.getString("password");
+
+        if (password == null || password.length() < 10) {
+            call.reject("Backup password must contain at least 10 characters.");
+            return;
+        }
+
+        runAsync(call, () -> {
+            initializeDirectories(getContext());
+
+            String fileName = "trendit-backup-" +
+                    System.currentTimeMillis() + ".trnd";
+
+            File destination = new File(backupDirectory, fileName);
+
+            char[] passwordChars = password.toCharArray();
+
+            try {
+                BackupEngine.createBackup(
+                        sourceDirectory,
+                        destination,
+                        passwordChars
+                );
+            } finally {
+                java.util.Arrays.fill(passwordChars, '\0');
+            }
+
+            JSObject result = new JSObject();
+            result.put("success", true);
+            result.put("fileName", fileName);
+            result.put("size", destination.length());
+            result.put("createdTime", destination.lastModified());
+
+            call.resolve(result);
+        });
+    }
+
+    @PluginMethod
+    public void restoreLocalBackup(PluginCall call) {
+        String fileName = call.getString("fileName");
+        String password = call.getString("password");
+
+        if (fileName == null || password == null) {
+            call.reject("Backup file name and password are required.");
+            return;
+        }
+
+        if (!isSafeFileName(fileName)) {
+            call.reject("Invalid backup file name.");
+            return;
+        }
+
+        runAsync(call, () -> {
+            File backup = new File(backupDirectory, fileName);
+
+            if (!backup.exists() || !backup.isFile()) {
+                throw new Exception("Backup file was not found.");
+            }
+
+            char[] passwordChars = password.toCharArray();
+
+            try {
+                BackupEngine.restoreBackup(
+                        backup,
+                        sourceDirectory,
+                        passwordChars
+                );
+            } finally {
+                java.util.Arrays.fill(passwordChars, '\0');
+            }
+
+            JSObject result = new JSObject();
+            result.put("success", true);
+            result.put("restored", true);
+
+            call.resolve(result);
+        });
+    }
+
+    @PluginMethod
+    public void listLocalBackups(PluginCall call) {
+        runAsync(call, () -> {
+            JSArray backups = new JSArray();
+            File[] files = backupDirectory.listFiles();
+
+            if (files != null) {
+                for (File file : files) {
+                    if (!file.isFile()
+                            || !file.getName().endsWith(".trnd")) {
+                        continue;
+                    }
+
+                    JSObject item = new JSObject();
+                    item.put("fileName", file.getName());
+                    item.put("size", file.length());
+                    item.put("createdTime", file.lastModified());
+
+                    backups.put(item);
+                }
+            }
+
+            JSObject result = new JSObject();
+            result.put("backups", backups);
+            call.resolve(result);
+        });
+    }
+
+    @PluginMethod
+    public void deleteLocalBackup(PluginCall call) {
+        String fileName = call.getString("fileName");
+
+        if (!isSafeFileName(fileName)) {
+            call.reject("Invalid backup file name.");
+            return;
+        }
+
+        runAsync(call, () -> {
+            File file = new File(backupDirectory, fileName);
+
+            if (file.exists() && !file.delete()) {
+                throw new Exception("Could not delete backup file.");
+            }
+
+            JSObject result = new JSObject();
+            result.put("success", true);
+            call.resolve(result);
+        });
+    }
+
+    @PluginMethod
+    public void archiveThreadMessages(PluginCall call) {
+        String threadId = call.getString("threadId");
+        JSArray messages = call.getArray("messages");
+
+        if (threadId == null || threadId.trim().isEmpty()) {
+            call.reject("A thread ID is required.");
+            return;
+        }
+
+        if (messages == null) {
+            call.reject("Message data is required.");
+            return;
+        }
+
+        runAsync(call, () -> {
+            initializeDirectories(getContext());
+
+            String fileName = sha256(threadId) + ".archive";
+            File destination = new File(archiveDirectory, fileName);
+            File temporary = new File(archiveDirectory, fileName + ".tmp");
+
+            byte[] plainText = messages.toString()
+                    .getBytes(StandardCharsets.UTF_8);
+
+            try {
+                SecretKey key = getOrCreateArchiveKey();
+
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.ENCRYPT_MODE, key);
+
+                byte[] iv = cipher.getIV();
+                byte[] encrypted = cipher.doFinal(plainText);
+
+                try (FileOutputStream output =
+                             new FileOutputStream(temporary)) {
+
+                    output.write(new byte[] {
+                            'T', 'R', 'N', 'D', 'A', 'R', 'C', '1'
+                    });
+
+                    output.write(iv);
+                    output.write(encrypted);
+                    output.flush();
+                    output.getFD().sync();
+                }
+
+                if (destination.exists() && !destination.delete()) {
+                    throw new Exception("Could not replace previous chat archive.");
+                }
+
+                if (!temporary.renameTo(destination)) {
+                    throw new Exception("Could not save encrypted chat archive.");
+                }
+
+            } finally {
+                java.util.Arrays.fill(plainText, (byte) 0);
+                if (temporary.exists()) {
+                    temporary.delete();
+                }
+            }
+
+            JSObject result = new JSObject();
+            result.put("success", true);
+            result.put("threadId", threadId);
+            result.put("messageCount", messages.length());
+            result.put("encrypted", true);
+
+            call.resolve(result);
+        });
+    }
+
+    private SecretKey getOrCreateArchiveKey() throws Exception {
+        KeyStore keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER);
+        keyStore.load(null);
+
+        if (keyStore.containsAlias(ARCHIVE_KEY_ALIAS)) {
+            return ((KeyStore.SecretKeyEntry)
+                    keyStore.getEntry(ARCHIVE_KEY_ALIAS, null))
+                    .getSecretKey();
+        }
+
+        KeyGenerator generator = KeyGenerator.getInstance(
+                KeyProperties.KEY_ALGORITHM_AES,
+                KEYSTORE_PROVIDER
+        );
+
+        KeyGenParameterSpec specification =
+                new KeyGenParameterSpec.Builder(
+                        ARCHIVE_KEY_ALIAS,
+                        KeyProperties.PURPOSE_ENCRYPT
+                                | KeyProperties.PURPOSE_DECRYPT
+                )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(
+                        KeyProperties.ENCRYPTION_PADDING_NONE
+                )
+                .setKeySize(256)
+                .setRandomizedEncryptionRequired(true)
+                .build();
+
+        generator.init(specification);
+        return generator.generateKey();
+    }
+
+    private String sha256(String value) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+
+        byte[] hash = digest.digest(
+                value.getBytes(StandardCharsets.UTF_8)
+        );
+
+        StringBuilder output = new StringBuilder();
+
+        for (byte item : hash) {
+            output.append(String.format(Locale.US, "%02x", item & 0xff));
+        }
+
+        return output.toString();
+    }
+
+    private boolean isSafeFileName(String fileName) {
+        return fileName != null
+                && !fileName.trim().isEmpty()
+                && fileName.matches("[A-Za-z0-9._-]+")
+                && !fileName.contains("..");
+    }
+
+    private int countBackupFiles() {
+        if (backupDirectory == null) {
+            return 0;
+        }
+
+        File[] files = backupDirectory.listFiles();
+
+        if (files == null) {
+            return 0;
+        }
+
+        int count = 0;
+
+        for (File file : files) {
+            if (file.isFile() && file.getName().endsWith(".trnd")) {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    private long calculateNextBackup(
+            long lastBackupTime,
+            int frequencyDays,
+            boolean automaticEnabled
+    ) {
+        if (!automaticEnabled) {
+            return 0L;
+        }
+
+        long interval = frequencyDays * 24L * 60L * 60L * 1000L;
+
+        if (lastBackupTime <= 0L) {
+            return System.currentTimeMillis();
+        }
+
+        return lastBackupTime + interval;
     }
 
     @Override
-    public void invalidate() {
-        super.invalidate();
-        executor.shutdown();
-        driveClient.shutdown();
+    protected void handleOnDestroy() {
+        super.handleOnDestroy();
+
+        if (executor != null) {
+            executor.shutdown();
+        }
     }
 }
