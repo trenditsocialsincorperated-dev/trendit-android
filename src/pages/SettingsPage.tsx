@@ -16,6 +16,12 @@ import {
   HardDriveDownload,
   RefreshCw,
   FolderOpen,
+  Cloud,
+  CloudUpload,
+  CloudDownload,
+  Trash2,
+  Link2,
+  Unlink,
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -37,6 +43,14 @@ import {
   initializeTrenditStorage,
   isTrenditNativeStorageAvailable,
   updateTrenditBackupSettings,
+  authorizeTrenditDrive,
+  uploadTrenditBackupToDrive,
+  listTrenditDriveBackups,
+  downloadTrenditDriveBackup,
+  restoreTrenditDriveBackup,
+  deleteTrenditDriveBackup,
+  disconnectTrenditBackupAccount,
+  listTrenditBackups,
   type TrenditBackupStatus,
 } from '@/services/trenditStorageService';
 
@@ -55,6 +69,12 @@ export const SettingsPage: React.FC = () => {
   const [backupStatus, setBackupStatus] = useState<TrenditBackupStatus | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [nativeStorageAvailable, setNativeStorageAvailable] = useState(false);
+
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveBackups, setDriveBackups] = useState<any[]>([]);
+  const [drivePassword, setDrivePassword] = useState('');
+  const [restorePassword, setRestorePassword] = useState('');
 
   const prefs: Required<UserPreferences> = {
     notifyLikes: userProfile?.preferences?.notifyLikes ?? true,
@@ -127,6 +147,114 @@ export const SettingsPage: React.FC = () => {
       showToast(error?.message || 'Could not create encrypted backup.', 'error');
     } finally {
       setBackupBusy(false);
+    }
+  };
+
+  const refreshDriveBackups = async () => {
+    const result = await listTrenditDriveBackups();
+    setDriveBackups(Array.isArray(result.backups) ? result.backups : []);
+  };
+
+  const handleConnectDrive = async () => {
+    if (driveBusy) return;
+    setDriveBusy(true);
+    try {
+      await authorizeTrenditDrive();
+      setDriveConnected(true);
+      await refreshDriveBackups();
+      showToast('Google Drive connected for Trendit backups.', 'success');
+    } catch (error: any) {
+      showToast(error?.message || 'Could not connect Google Drive.', 'error');
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleDisconnectDrive = async () => {
+    if (driveBusy) return;
+    setDriveBusy(true);
+    try {
+      await disconnectTrenditBackupAccount();
+      setDriveConnected(false);
+      setDriveBackups([]);
+      showToast('Google Drive disconnected from this app session.', 'info');
+    } catch (error: any) {
+      showToast(error?.message || 'Could not disconnect Google Drive.', 'error');
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleUploadPortableBackup = async () => {
+    if (driveBusy) return;
+    if (drivePassword.length < 10) {
+      showToast('Choose a backup password with at least 10 characters.', 'error');
+      return;
+    }
+    setDriveBusy(true);
+    try {
+      await createTrenditBackup(drivePassword);
+      const local = await listTrenditBackups();
+      const portable = (local.backups || []) as any[];
+      const latest = portable
+        .filter((item) => String(item.fileName || '').endsWith('.trnd'))
+        .sort((a, b) => Number(b.createdTime || 0) - Number(a.createdTime || 0))[0];
+      if (!latest?.fileName) throw new Error('The portable backup file was not found.');
+      await uploadTrenditBackupToDrive(latest.fileName);
+      await refreshDriveBackups();
+      showToast('Encrypted portable backup uploaded to Google Drive.', 'success');
+      setDrivePassword('');
+    } catch (error: any) {
+      showToast(error?.message || 'Could not upload the backup to Google Drive.', 'error');
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleDownloadDriveBackup = async (backup: any) => {
+    if (driveBusy) return;
+    setDriveBusy(true);
+    try {
+      await downloadTrenditDriveBackup(backup.id, backup.name);
+      showToast('Backup downloaded into Trendit secure storage.', 'success');
+    } catch (error: any) {
+      showToast(error?.message || 'Could not download this backup.', 'error');
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleRestoreDriveBackup = async (backup: any) => {
+    if (driveBusy) return;
+    if (restorePassword.length < 10) {
+      showToast('Enter the password used when this backup was created.', 'error');
+      return;
+    }
+    if (!window.confirm('Restore this backup? Current local archive data may be replaced.')) return;
+    setDriveBusy(true);
+    try {
+      await restoreTrenditDriveBackup(backup.id, backup.name, restorePassword);
+      showToast('Google Drive backup restored successfully.', 'success');
+      setRestorePassword('');
+    } catch (error: any) {
+      showToast(error?.message || 'Could not restore this backup.', 'error');
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleDeleteDriveBackup = async (backup: any) => {
+    if (driveBusy) return;
+    if (!window.confirm(`Delete ${backup.name} from Google Drive?`)) return;
+    setDriveBusy(true);
+    try {
+      await deleteTrenditDriveBackup(backup.id);
+      await refreshDriveBackups();
+      showToast('Drive backup deleted.', 'success');
+    } catch (error: any) {
+      showToast(error?.message || 'Could not delete this Drive backup.', 'error');
+    } finally {
+      setDriveBusy(false);
     }
   };
 
@@ -301,6 +429,7 @@ export const SettingsPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setTheme('light')}
+            onClick={() => setTheme('light')}
             className={`min-h-[54px] px-4 py-3 rounded-2xl border text-left flex items-center gap-3 transition-all ${
               theme === 'light'
                 ? 'border-violet-600 bg-violet-600/8 text-violet-700 dark:text-violet-300'
@@ -357,37 +486,52 @@ export const SettingsPage: React.FC = () => {
 
           <div className="flex items-center justify-between gap-4">
             <div>
-              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">Automatic encrypted backups</div>
-              <div className="text-xs text-slate-500 dark:text-slate-400">Backups run in the background when Android allows.</div>
+              <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Automatic encrypted backups
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Backups run in the background when Android allows.
+              </div>
             </div>
             <button
               type="button"
               role="switch"
               aria-checked={backupStatus?.enabled ?? true}
               disabled={backupBusy || !backupStatus}
-              onClick={() => handleBackupSettingChange(
-                !(backupStatus?.enabled ?? true),
-                backupStatus?.intervalDays ?? 1
-              )}
+              onClick={() =>
+                handleBackupSettingChange(
+                  !(backupStatus?.enabled ?? true),
+                  backupStatus?.intervalDays ?? 1
+                )
+              }
               className={`relative w-12 h-7 rounded-full transition-colors shrink-0 ${
-                backupStatus?.enabled ? 'bg-violet-600' : 'bg-slate-300 dark:bg-slate-700'
+                backupStatus?.enabled
+                  ? 'bg-violet-600'
+                  : 'bg-slate-300 dark:bg-slate-700'
               }`}
             >
-              <span className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-                backupStatus?.enabled ? 'translate-x-5' : 'translate-x-0'
-              }`} />
+              <span
+                className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                  backupStatus?.enabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
             </button>
           </div>
 
           <div>
-            <label htmlFor="trendit-backup-frequency" className="block text-sm font-semibold text-slate-900 dark:text-slate-100 mb-2">
+            <label
+              htmlFor="trendit-backup-frequency"
+              className="block text-sm font-semibold text-slate-900 dark:text-slate-100 mb-2"
+            >
               Backup frequency
             </label>
             <select
               id="trendit-backup-frequency"
               value={String(backupStatus?.intervalDays ?? 1)}
               disabled={backupBusy || !backupStatus?.enabled}
-              onChange={(event) => handleBackupSettingChange(true, Number(event.target.value))}
+              onChange={(event) =>
+                handleBackupSettingChange(true, Number(event.target.value))
+              }
               className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#171C29] px-3 text-sm text-slate-900 dark:text-slate-100"
             >
               <option value="1">Every 24 hours</option>
@@ -398,14 +542,18 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3 space-y-1">
-            <div className="text-xs text-slate-500 dark:text-slate-400">Last successful backup</div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Last successful backup
+            </div>
             <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               {backupStatus?.lastBackupAt
                 ? new Date(backupStatus.lastBackupAt).toLocaleString()
                 : 'No backup created yet'}
             </div>
             {backupStatus?.lastBackupFile && (
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 break-all">{backupStatus.lastBackupFile}</div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 break-all">
+                {backupStatus.lastBackupFile}
+              </div>
             )}
           </div>
 
@@ -415,12 +563,212 @@ export const SettingsPage: React.FC = () => {
             onClick={handleCreateBackup}
             className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-sm font-semibold text-white flex items-center justify-center gap-2 transition-colors"
           >
-            {backupBusy ? <RefreshCw className="w-4 h-4 animate-spin" /> : <HardDriveDownload className="w-4 h-4" />}
+            {backupBusy ? (
+              <RefreshCw className="w-4 h-4 animate-spin" />
+            ) : (
+              <HardDriveDownload className="w-4 h-4" />
+            )}
             <span>{backupBusy ? 'Working…' : 'Back Up Now'}</span>
           </button>
 
           <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-            Local message snapshots and backup archives are encrypted with AES-256-GCM. The key is protected by Android Keystore on this device. These first-version backups are device-bound; uninstalling Trendit or changing phones can make them unrecoverable until recovery-key support is added. This local encryption does not yet provide end-to-end encryption for messages stored in Firebase.
+            Local message snapshots and backup archives are encrypted with
+            AES-256-GCM. The key is protected by Android Keystore on this
+            device. These first-version backups are device-bound; uninstalling
+            Trendit or changing phones can make them unrecoverable until
+            recovery-key support is added. This local encryption does not yet
+            provide end-to-end encryption for messages stored in Firebase.
+          </p>
+        </section>
+      )}
+
+      {/* Google Drive Backups */}
+      {nativeStorageAvailable && (
+        <section className="rounded-3xl bg-white dark:bg-[#11141D] border border-slate-200/85 dark:border-slate-800/85 p-5 shadow-xs space-y-4">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Cloud className="w-4 h-4 text-violet-500" />
+              Google Drive Backup
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Store password-protected Trendit backup archives in your private
+              Google Drive app storage.
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                Google Drive connection
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                {driveConnected ? 'Connected for this app session' : 'Not connected'}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={driveBusy}
+              onClick={driveConnected ? handleDisconnectDrive : handleConnectDrive}
+              className="min-h-[40px] px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-xs font-semibold text-white flex items-center gap-2 shrink-0"
+            >
+              {driveBusy ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : driveConnected ? (
+                <Unlink className="w-4 h-4" />
+              ) : (
+                <Link2 className="w-4 h-4" />
+              )}
+              {driveConnected ? 'Disconnect' : 'Connect Drive'}
+            </button>
+          </div>
+
+          {driveConnected && (
+            <>
+              <div className="space-y-2">
+                <label
+                  htmlFor="trendit-drive-password"
+                  className="block text-sm font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  Portable backup password
+                </label>
+                <input
+                  id="trendit-drive-password"
+                  type="password"
+                  autoComplete="new-password"
+                  value={drivePassword}
+                  onChange={(event) => setDrivePassword(event.target.value)}
+                  placeholder="Create a strong backup password"
+                  className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#171C29] px-3 text-sm text-slate-900 dark:text-slate-100"
+                />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Use at least 10 characters. Keep this password safe; it is
+                  needed to restore the portable backup.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled={driveBusy || drivePassword.length < 10}
+                onClick={handleUploadPortableBackup}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-sm font-semibold text-white flex items-center justify-center gap-2"
+              >
+                {driveBusy ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CloudUpload className="w-4 h-4" />
+                )}
+                Create & Upload Portable Backup
+              </button>
+
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Your Drive backups
+                </h3>
+                <button
+                  type="button"
+                  disabled={driveBusy}
+                  onClick={() =>
+                    refreshDriveBackups().catch((error) =>
+                      showToast(error?.message || 'Could not load Drive backups.', 'error')
+                    )
+                  }
+                  className="text-xs font-semibold text-violet-600 dark:text-violet-400 flex items-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Refresh
+                </button>
+              </div>
+
+              {driveBackups.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 rounded-xl bg-slate-50 dark:bg-[#0C0F17] p-3">
+                  No Drive backups found. Create your first portable backup above.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {driveBackups.map((backup) => (
+                    <div
+                      key={backup.id}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900 dark:text-white break-all">
+                          {backup.name}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {backup.modifiedTime
+                            ? new Date(backup.modifiedTime).toLocaleString()
+                            : 'Date unavailable'}
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={driveBusy}
+                          onClick={() => handleDownloadDriveBackup(backup)}
+                          className="min-h-[40px] rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1.5"
+                        >
+                          <CloudDownload className="w-3.5 h-3.5" />
+                          Download
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={driveBusy}
+                          onClick={() => handleDeleteDriveBackup(backup)}
+                          className="min-h-[40px] rounded-lg border border-rose-500/30 text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-center justify-center gap-1.5"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {driveBackups.length > 0 && (
+                <div className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-3">
+                  <label
+                    htmlFor="trendit-drive-restore-password"
+                    className="block text-sm font-semibold text-slate-900 dark:text-slate-100"
+                  >
+                    Restore password
+                  </label>
+                  <input
+                    id="trendit-drive-restore-password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={restorePassword}
+                    onChange={(event) => setRestorePassword(event.target.value)}
+                    placeholder="Password used when backup was created"
+                    className="w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#171C29] px-3 text-sm text-slate-900 dark:text-slate-100"
+                  />
+
+                  {driveBackups.map((backup) => (
+                    <button
+                      key={`restore-${backup.id}`}
+                      type="button"
+                      disabled={driveBusy || restorePassword.length < 10}
+                      onClick={() => handleRestoreDriveBackup(backup)}
+                      className="w-full min-h-[42px] rounded-xl border border-violet-500/30 text-xs font-semibold text-violet-700 dark:text-violet-300 flex items-center justify-center gap-2 disabled:opacity-40"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Restore {backup.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+
+          <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+            Drive backups are separate portable archives. Your password is
+            required for restoration. Keep a copy of it somewhere safe.
+            Backups currently contain only data included in the local backup
+            source; they are not yet a complete export of every Trendit post,
+            profile, or media file.
           </p>
         </section>
       )}
@@ -461,7 +809,6 @@ export const SettingsPage: React.FC = () => {
           )}
         </div>
 
-        {/* Honest Push Configuration Notice when external FCM keys are not provisioned */}
         {pushDiag && pushDiag.missingComponents.length > 0 && (
           <div className="rounded-2xl bg-slate-50 dark:bg-[#0C0F17] border border-slate-200/80 dark:border-slate-800 p-3.5 text-xs text-slate-600 dark:text-slate-300 space-y-1.5">
             <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
@@ -476,7 +823,6 @@ export const SettingsPage: React.FC = () => {
           </div>
         )}
 
-        {/* Activity Preference Toggles */}
         <div className="divide-y divide-slate-100 dark:divide-slate-800/70 pt-1">
           {(
             [
@@ -566,7 +912,9 @@ export const SettingsPage: React.FC = () => {
           ) : (
             <UserCheck className="w-4 h-4 text-violet-500" />
           )}
-          <span>{mediaVerified ? 'Permissions Ready' : 'Check Camera & Mic'}</span>
+          <span>
+            {mediaVerified ? 'Permissions Ready' : 'Check Camera & Mic'}
+          </span>
         </button>
       </section>
 
@@ -600,7 +948,10 @@ export const SettingsPage: React.FC = () => {
         </button>
       </section>
 
-      <EditProfileModal open={editOpen} onClose={() => setEditOpen(false)} />
+      <EditProfileModal
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+      />
     </div>
   );
 };
