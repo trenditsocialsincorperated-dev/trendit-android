@@ -1,31 +1,34 @@
-
 package com.trendit.app.storage;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
-import android.util.Base64;
 import android.util.Log;
+
+import androidx.activity.result.ActivityResult;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
+import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.api.Scope;
 
-import java.io.ByteArrayOutputStream;
+
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.MessageDigest;
-import java.util.Date;
+import java.util.Collections;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -33,104 +36,46 @@ import java.util.concurrent.Executors;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
-import javax.crypto.spec.GCMParameterSpec;
 
 @CapacitorPlugin(name = "TrenditStorage")
 public final class TrenditStoragePlugin extends Plugin {
-
     private static final String TAG = "TrenditStorage";
-
-    private static final String PREFS = "trendit_backup_preferences";
-    private static final String PREF_AUTO = "automatic_enabled";
-    private static final String PREF_FREQUENCY = "frequency_days";
-    private static final String PREF_LAST_BACKUP = "last_backup_time";
-
+    private static final String PREFS = BackupEngine.PREFS;
     private static final String KEYSTORE_PROVIDER = "AndroidKeyStore";
-    private static final String ARCHIVE_KEY_ALIAS = "trendit_private_chat_archive_v1";
-
-    private static final int GCM_TAG_BITS = 128;
-    private static final int GCM_IV_BYTES = 12;
+    private static final String ARCHIVE_KEY_ALIAS = "trendit_local_archive_key";
+    private static final String DRIVE_APPDATA_SCOPE =
+            "https://www.googleapis.com/auth/drive.appdata";
 
     private ExecutorService executor;
-
-    private File sourceDirectory;
-    private File backupDirectory;
-    private File archiveDirectory;
+    private DriveBackupClient driveClient;
+    private volatile String driveAccessToken;
 
     @Override
     public void load() {
         super.load();
-
         executor = Executors.newSingleThreadExecutor();
-
+        driveClient = new DriveBackupClient(getContext());
         try {
-            initializeDirectories(getContext());
+            TrenditStoragePaths.initialize(getContext());
+            BackupEngine.initialize(getContext());
+            BackupEngine.scheduleFromPreferences(getContext());
         } catch (Exception error) {
             Log.e(TAG, "Storage initialization failed.", error);
         }
     }
 
-    private synchronized void initializeDirectories(Context context)
-            throws Exception {
-
-        File root = context.getFilesDir();
-
-        sourceDirectory = new File(
-                root,
-                "trendit-backup-source"
-        );
-
-        backupDirectory = new File(
-                root,
-                "trendit-backups"
-        );
-
-        archiveDirectory = new File(
-                sourceDirectory,
-                "private-chat-archives"
-        );
-
-        createDirectory(sourceDirectory);
-        createDirectory(backupDirectory);
-        createDirectory(archiveDirectory);
-
-        BackupEngine.initialize(context);
-    }
-
-    private void createDirectory(File directory) throws Exception {
-        if (!directory.exists() && !directory.mkdirs()) {
-            throw new Exception(
-                    "Could not create directory: " + directory.getName()
-            );
-        }
-
-        if (!directory.isDirectory()) {
-            throw new Exception(
-                    "Storage path is not a directory: " + directory.getName()
-            );
-        }
-    }
-
-    private void runAsync(
-            PluginCall call,
-            Runnable operation
-    ) {
+    private void runAsync(PluginCall call, Runnable operation) {
         if (executor == null || executor.isShutdown()) {
             call.reject("Trendit storage is not initialized.");
             return;
         }
-
         executor.execute(() -> {
             try {
                 operation.run();
             } catch (Exception error) {
                 Log.e(TAG, "Storage operation failed.", error);
-                call.reject(
-                        error.getMessage() == null
-                                ? "Storage operation failed."
-                                : error.getMessage(),
-                        error
-                );
+                call.reject(error.getMessage() == null
+                        ? "Storage operation failed." : error.getMessage(), error);
             }
         });
     }
@@ -138,36 +83,9 @@ public final class TrenditStoragePlugin extends Plugin {
     @PluginMethod
     public void initializeTrenditStorage(PluginCall call) {
         runAsync(call, () -> {
-            initializeDirectories(getContext());
-
-            SharedPreferences preferences =
-                    getContext().getSharedPreferences(
-                            PREFS,
-                            Context.MODE_PRIVATE
-                    );
-
-            int frequency = preferences.getInt(PREF_FREQUENCY, 1);
-            boolean automatic = preferences.getBoolean(PREF_AUTO, true);
-
-            JSObject result = new JSObject();
-            result.put("automaticEnabled", automatic);
-            result.put("frequencyDays", frequency);
-            result.put(
-                    "lastBackupTime",
-                    preferences.getLong(PREF_LAST_BACKUP, 0L)
-            );
-            result.put(
-                    "nextBackupTime",
-                    calculateNextBackup(
-                            preferences.getLong(PREF_LAST_BACKUP, 0L),
-                            frequency,
-                            automatic
-                    )
-            );
-            result.put("storagePath", sourceDirectory.getAbsolutePath());
-            result.put("backupCount", countBackupFiles());
-
-            call.resolve(result);
+            TrenditStoragePaths.initialize(getContext());
+            BackupEngine.scheduleFromPreferences(getContext());
+            call.resolve(buildStatus(true));
         });
     }
 
@@ -180,90 +98,56 @@ public final class TrenditStoragePlugin extends Plugin {
 
     @PluginMethod
     public void updateTrenditBackupSettings(PluginCall call) {
-        Boolean automatic = call.getBoolean("automaticEnabled");
+        Boolean enabled = call.getBoolean("automaticEnabled");
         Integer frequency = call.getInt("frequencyDays");
-
-        if (automatic == null) {
+        if (enabled == null) {
             call.reject("automaticEnabled is required.");
             return;
         }
-
-        if (frequency == null
-                || (frequency != 1
-                && frequency != 7
-                && frequency != 30
-                && frequency != 90)) {
+        if (frequency == null || (frequency != 1 && frequency != 7
+                && frequency != 30 && frequency != 90)) {
             call.reject("Backup frequency must be 1, 7, 30, or 90 days.");
             return;
         }
 
-        SharedPreferences preferences =
-                getContext().getSharedPreferences(
-                        PREFS,
-                        Context.MODE_PRIVATE
-                );
-
-        preferences.edit()
-                .putBoolean(PREF_AUTO, automatic)
-                .putInt(PREF_FREQUENCY, frequency)
+        getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putBoolean(BackupEngine.PREF_ENABLED, enabled)
+                .putInt(BackupEngine.PREF_FREQUENCY, frequency)
                 .apply();
 
-        JSObject result = new JSObject();
-        result.put("automaticEnabled", automatic);
-        result.put("frequencyDays", frequency);
-        result.put(
-                "lastBackupTime",
-                preferences.getLong(PREF_LAST_BACKUP, 0L)
-        );
-        result.put(
-                "nextBackupTime",
-                calculateNextBackup(
-                        preferences.getLong(PREF_LAST_BACKUP, 0L),
-                        frequency,
-                        automatic
-                )
-        );
-        result.put("storagePath", sourceDirectory.getAbsolutePath());
-        result.put("backupCount", countBackupFiles());
-
-        call.resolve(result);
+        BackupEngine.scheduleFromPreferences(getContext());
+        call.resolve(buildStatus(true));
     }
 
+    /**
+     * No password: create an immediate device-bound Keystore backup (.tbackup).
+     * With a password: create a portable password-protected backup (.trnd).
+     */
     @PluginMethod
     public void createLocalBackup(PluginCall call) {
         String password = call.getString("password");
-
-        if (password == null || password.length() < 10) {
-            call.reject("Backup password must contain at least 10 characters.");
-            return;
-        }
-
         runAsync(call, () -> {
-            initializeDirectories(getContext());
+            TrenditStoragePaths.initialize(getContext());
+            File created;
 
-            String fileName = "trendit-backup-" +
-                    System.currentTimeMillis() + ".trnd";
-
-            File destination = new File(backupDirectory, fileName);
-
-            char[] passwordChars = password.toCharArray();
-
-            try {
-                BackupEngine.createBackup(
-                        sourceDirectory,
-                        destination,
-                        passwordChars
-                );
-            } finally {
-                java.util.Arrays.fill(passwordChars, '\0');
+            if (password == null || password.isEmpty()) {
+                created = BackupEngine.createAutomaticBackup(getContext());
+            } else {
+                char[] chars = password.toCharArray();
+                try {
+                    String name = "trendit-backup-" + System.currentTimeMillis() + ".trnd";
+                    created = new File(TrenditStoragePaths.backups(getContext()), name);
+                    BackupEngine.createBackup(TrenditStoragePaths.data(getContext()),
+                            created, chars);
+                } finally {
+                    java.util.Arrays.fill(chars, '\0');
+                }
             }
 
-            JSObject result = new JSObject();
+            JSObject result = buildStatus(true);
             result.put("success", true);
-            result.put("fileName", fileName);
-            result.put("size", destination.length());
-            result.put("createdTime", destination.lastModified());
-
+            result.put("fileName", created.getName());
+            result.put("size", created.length());
             call.resolve(result);
         });
     }
@@ -272,40 +156,35 @@ public final class TrenditStoragePlugin extends Plugin {
     public void restoreLocalBackup(PluginCall call) {
         String fileName = call.getString("fileName");
         String password = call.getString("password");
-
-        if (fileName == null || password == null) {
-            call.reject("Backup file name and password are required.");
-            return;
-        }
-
         if (!isSafeFileName(fileName)) {
             call.reject("Invalid backup file name.");
             return;
         }
 
         runAsync(call, () -> {
-            File backup = new File(backupDirectory, fileName);
+            File backup = new File(TrenditStoragePaths.backups(getContext()), fileName);
+            if (!backup.isFile()) throw new Exception("Backup file was not found.");
 
-            if (!backup.exists() || !backup.isFile()) {
-                throw new Exception("Backup file was not found.");
+            if (fileName.endsWith(".tbackup")) {
+                BackupEngine.restoreAutomaticBackup(getContext(), backup,
+                        TrenditStoragePaths.data(getContext()));
+            } else if (fileName.endsWith(".trnd")) {
+                if (password == null || password.length() < 10) {
+                    throw new Exception("A backup password of at least 10 characters is required.");
+                }
+                char[] chars = password.toCharArray();
+                try {
+                    BackupEngine.restoreBackup(getContext(), backup, TrenditStoragePaths.data(getContext()), chars);
+                } finally {
+                    java.util.Arrays.fill(chars, '\0');
+                }
+            } else {
+                throw new Exception("Unsupported Trendit backup file.");
             }
 
-            char[] passwordChars = password.toCharArray();
-
-            try {
-                BackupEngine.restoreBackup(
-                        backup,
-                        sourceDirectory,
-                        passwordChars
-                );
-            } finally {
-                java.util.Arrays.fill(passwordChars, '\0');
-            }
-
-            JSObject result = new JSObject();
+            JSObject result = buildStatus(true);
             result.put("success", true);
             result.put("restored", true);
-
             call.resolve(result);
         });
     }
@@ -314,24 +193,20 @@ public final class TrenditStoragePlugin extends Plugin {
     public void listLocalBackups(PluginCall call) {
         runAsync(call, () -> {
             JSArray backups = new JSArray();
-            File[] files = backupDirectory.listFiles();
-
+            File[] files = TrenditStoragePaths.backups(getContext()).listFiles();
             if (files != null) {
                 for (File file : files) {
-                    if (!file.isFile()
-                            || !file.getName().endsWith(".trnd")) {
-                        continue;
-                    }
-
+                    if (!file.isFile()) continue;
+                    String name = file.getName();
+                    if (!name.endsWith(".trnd") && !name.endsWith(".tbackup")) continue;
                     JSObject item = new JSObject();
-                    item.put("fileName", file.getName());
+                    item.put("fileName", name);
                     item.put("size", file.length());
                     item.put("createdTime", file.lastModified());
-
+                    item.put("deviceBound", name.endsWith(".tbackup"));
                     backups.put(item);
                 }
             }
-
             JSObject result = new JSObject();
             result.put("backups", backups);
             call.resolve(result);
@@ -341,19 +216,13 @@ public final class TrenditStoragePlugin extends Plugin {
     @PluginMethod
     public void deleteLocalBackup(PluginCall call) {
         String fileName = call.getString("fileName");
-
         if (!isSafeFileName(fileName)) {
             call.reject("Invalid backup file name.");
             return;
         }
-
         runAsync(call, () -> {
-            File file = new File(backupDirectory, fileName);
-
-            if (file.exists() && !file.delete()) {
-                throw new Exception("Could not delete backup file.");
-            }
-
+            File file = new File(TrenditStoragePaths.backups(getContext()), fileName);
+            if (file.exists() && !file.delete()) throw new Exception("Could not delete backup file.");
             JSObject result = new JSObject();
             result.put("success", true);
             call.resolve(result);
@@ -364,62 +233,42 @@ public final class TrenditStoragePlugin extends Plugin {
     public void archiveThreadMessages(PluginCall call) {
         String threadId = call.getString("threadId");
         JSArray messages = call.getArray("messages");
-
         if (threadId == null || threadId.trim().isEmpty()) {
             call.reject("A thread ID is required.");
             return;
         }
-
         if (messages == null) {
             call.reject("Message data is required.");
             return;
         }
 
         runAsync(call, () -> {
-            initializeDirectories(getContext());
-
-            String fileName = sha256(threadId) + ".archive";
-            File destination = new File(archiveDirectory, fileName);
-            File temporary = new File(archiveDirectory, fileName + ".tmp");
-
-            byte[] plainText = messages.toString()
-                    .getBytes(StandardCharsets.UTF_8);
+            TrenditStoragePaths.initialize(getContext());
+            File directory = TrenditStoragePaths.databases(getContext());
+            String name = sha256(threadId) + ".tdb.enc";
+            File destination = new File(directory, name);
+            File temporary = new File(directory, name + ".tmp");
+            byte[] plaintext = messages.toString().getBytes(StandardCharsets.UTF_8);
 
             try {
                 SecretKey key = getOrCreateArchiveKey();
-
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
                 cipher.init(Cipher.ENCRYPT_MODE, key);
-
                 byte[] iv = cipher.getIV();
-                byte[] encrypted = cipher.doFinal(plainText);
+                byte[] ciphertext = cipher.doFinal(plaintext);
 
-                try (FileOutputStream output =
-                             new FileOutputStream(temporary)) {
-
-                    output.write(new byte[] {
-                            'T', 'R', 'N', 'D', 'A', 'R', 'C', '1'
-                    });
-
+                try (java.io.FileOutputStream output = new java.io.FileOutputStream(temporary)) {
+                    output.write(new byte[] {'T', 'R', 'N', '1'});
                     output.write(iv);
-                    output.write(encrypted);
+                    output.write(ciphertext);
                     output.flush();
                     output.getFD().sync();
                 }
 
-                if (destination.exists() && !destination.delete()) {
-                    throw new Exception("Could not replace previous chat archive.");
-                }
-
-                if (!temporary.renameTo(destination)) {
-                    throw new Exception("Could not save encrypted chat archive.");
-                }
-
+                replaceFile(temporary, destination);
             } finally {
-                java.util.Arrays.fill(plainText, (byte) 0);
-                if (temporary.exists()) {
-                    temporary.delete();
-                }
+                java.util.Arrays.fill(plaintext, (byte) 0);
+                if (temporary.exists()) temporary.delete();
             }
 
             JSObject result = new JSObject();
@@ -427,113 +276,321 @@ public final class TrenditStoragePlugin extends Plugin {
             result.put("threadId", threadId);
             result.put("messageCount", messages.length());
             result.put("encrypted", true);
-
             call.resolve(result);
         });
+    }
+
+    @PluginMethod
+    public void authorizeDriveAccess(PluginCall call) {
+        AuthorizationRequest request = AuthorizationRequest.builder()
+                .setRequestedScopes(Collections.singletonList(new Scope(DRIVE_APPDATA_SCOPE)))
+                .build();
+
+        Identity.getAuthorizationClient(getActivity()).authorize(request)
+                .addOnSuccessListener(result -> handleAuthorizationResult(call, result))
+                .addOnFailureListener(error -> {
+                    Log.e(TAG, "Google Drive authorization failed.", error);
+                    call.reject("Could not authorize Google Drive access.", error);
+                });
+    }
+
+    private void handleAuthorizationResult(PluginCall call, AuthorizationResult result) {
+        if (result.hasResolution()) {
+            Intent intent = new Intent(getContext(), DriveAuthorizationActivity.class);
+            intent.putExtra(DriveAuthorizationActivity.EXTRA_PENDING_INTENT, result.getPendingIntent());
+            startActivityForResult(call, intent, "driveAuthorizationResult");
+            return;
+        }
+        String token = result.getAccessToken();
+        if (token == null || token.isEmpty()) {
+            call.reject("Google did not return a Drive access token.");
+            return;
+        }
+        driveAccessToken = token;
+        JSObject response = new JSObject();
+        response.put("authorized", true);
+        response.put("scope", DRIVE_APPDATA_SCOPE);
+        response.put("account", "Google account");
+        call.resolve(response);
+    }
+
+    @ActivityCallback
+    private void driveAuthorizationResult(PluginCall call, ActivityResult activityResult) {
+        if (call == null) return;
+        if (activityResult == null || activityResult.getResultCode() != Activity.RESULT_OK
+                || activityResult.getData() == null) {
+            call.reject("Google Drive authorization was cancelled.");
+            return;
+        }
+        try {
+            AuthorizationResult result = Identity.getAuthorizationClient(getActivity())
+                    .getAuthorizationResultFromIntent(activityResult.getData());
+            String token = result.getAccessToken();
+            if (token == null || token.isEmpty()) {
+                call.reject("Google did not return a Drive access token.");
+                return;
+            }
+            driveAccessToken = token;
+            JSObject response = new JSObject();
+            response.put("authorized", true);
+            response.put("scope", DRIVE_APPDATA_SCOPE);
+            response.put("account", "Google account");
+            call.resolve(response);
+        } catch (Exception error) {
+            Log.e(TAG, "Could not finish Google Drive authorization.", error);
+            call.reject("Could not complete Google Drive authorization.", error);
+        }
+    }
+
+    @PluginMethod
+    public void uploadLocalBackupToDrive(PluginCall call) {
+        String fileName = call.getString("fileName");
+        if (!isSafeFileName(fileName)) {
+            call.reject("Invalid backup file name.");
+            return;
+        }
+        String token = driveAccessToken;
+        if (token == null) {
+            call.reject("Connect Google Drive before uploading a backup.");
+            return;
+        }
+        File backup = new File(TrenditStoragePaths.backups(getContext()), fileName);
+        driveClient.uploadBackup(token, backup, fileName, new DriveBackupClient.Callback<DriveBackupClient.BackupFile>() {
+            @Override public void onSuccess(DriveBackupClient.BackupFile file) {
+                call.resolve(driveFileToJson(file));
+            }
+            @Override public void onError(Exception error) {
+                call.reject(error.getMessage(), error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void listDriveBackups(PluginCall call) {
+        String token = driveAccessToken;
+        if (token == null) {
+            call.reject("Connect Google Drive before listing backups.");
+            return;
+        }
+        driveClient.listBackups(token, new DriveBackupClient.Callback<java.util.List<DriveBackupClient.BackupFile>>() {
+            @Override public void onSuccess(java.util.List<DriveBackupClient.BackupFile> files) {
+                JSArray array = new JSArray();
+                for (DriveBackupClient.BackupFile file : files) array.put(driveFileToJson(file));
+                JSObject response = new JSObject();
+                response.put("backups", array);
+                call.resolve(response);
+            }
+            @Override public void onError(Exception error) {
+                call.reject(error.getMessage(), error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void downloadDriveBackup(PluginCall call) {
+        String fileId = call.getString("fileId");
+        String fileName = call.getString("fileName");
+        if (!isSafeFileName(fileName)) {
+            call.reject("Invalid backup file name.");
+            return;
+        }
+        String token = driveAccessToken;
+        if (token == null) {
+            call.reject("Connect Google Drive before downloading backups.");
+            return;
+        }
+        File destination = new File(TrenditStoragePaths.backups(getContext()), fileName);
+        driveClient.downloadBackup(token, fileId, destination, new DriveBackupClient.Callback<File>() {
+            @Override public void onSuccess(File file) {
+                JSObject response = new JSObject();
+                response.put("success", true);
+                response.put("fileName", file.getName());
+                response.put("size", file.length());
+                call.resolve(response);
+            }
+            @Override public void onError(Exception error) {
+                call.reject(error.getMessage(), error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void restoreDriveBackup(PluginCall call) {
+        String fileId = call.getString("fileId");
+        String fileName = call.getString("fileName");
+        String password = call.getString("password");
+        if (!isSafeFileName(fileName) || !fileName.endsWith(".trnd")
+                || password == null || password.length() < 10) {
+            call.reject("Restore from Drive requires a password-protected .trnd backup and its password.");
+            return;
+        }
+        String token = driveAccessToken;
+        if (token == null) {
+            call.reject("Connect Google Drive before restoring backups.");
+            return;
+        }
+        File destination = new File(TrenditStoragePaths.backups(getContext()), fileName);
+        driveClient.downloadBackup(token, fileId, destination, new DriveBackupClient.Callback<File>() {
+            @Override public void onSuccess(File file) {
+                char[] chars = password.toCharArray();
+                try {
+                    BackupEngine.restoreBackup(getContext(), file, TrenditStoragePaths.data(getContext()), chars);
+                    JSObject response = new JSObject();
+                    response.put("success", true);
+                    response.put("restored", true);
+                    call.resolve(response);
+                } catch (Exception error) {
+                    call.reject(error.getMessage(), error);
+                } finally {
+                    java.util.Arrays.fill(chars, '\0');
+                }
+            }
+            @Override public void onError(Exception error) {
+                call.reject(error.getMessage(), error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void deleteDriveBackup(PluginCall call) {
+        String fileId = call.getString("fileId");
+        String token = driveAccessToken;
+        if (token == null) {
+            call.reject("Connect Google Drive before deleting backups.");
+            return;
+        }
+        driveClient.deleteBackup(token, fileId, new DriveBackupClient.Callback<Boolean>() {
+            @Override public void onSuccess(Boolean deleted) {
+                JSObject response = new JSObject();
+                response.put("success", Boolean.TRUE.equals(deleted));
+                call.resolve(response);
+            }
+            @Override public void onError(Exception error) {
+                call.reject(error.getMessage(), error);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void disconnectBackupAccount(PluginCall call) {
+        driveAccessToken = null;
+        if (driveClient != null) driveClient.disconnect();
+        JSObject response = new JSObject();
+        response.put("disconnected", true);
+        response.put("note", "The local session token was cleared. Google consent can be revoked in your Google Account settings.");
+        call.resolve(response);
+    }
+
+    private JSObject buildStatus(boolean includeCount) {
+        SharedPreferences preferences = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        boolean enabled = preferences.getBoolean(BackupEngine.PREF_ENABLED, true);
+        int days = preferences.getInt(BackupEngine.PREF_FREQUENCY, 1);
+        long last = preferences.getLong(BackupEngine.PREF_LAST_BACKUP, 0L);
+        String lastFile = preferences.getString(BackupEngine.PREF_LAST_FILE, "");
+        long next = enabled ? (last <= 0L
+                ? System.currentTimeMillis() + TimeUnitDays.toMillis(days)
+                : last + TimeUnitDays.toMillis(days)) : 0L;
+
+        JSObject result = new JSObject();
+        result.put("automaticEnabled", enabled);
+        result.put("frequencyDays", days);
+        result.put("lastBackupTime", last);
+        result.put("nextBackupTime", next);
+        result.put("storagePath", TrenditStoragePaths.root(getContext()).getAbsolutePath());
+        if (includeCount) result.put("backupCount", countBackupFiles());
+
+        // Compatibility aliases used by the current SettingsPage.
+        result.put("enabled", enabled);
+        result.put("intervalDays", days);
+        result.put("lastBackupAt", last);
+        result.put("lastBackupFile", lastFile);
+        return result;
+    }
+
+    private int countBackupFiles() {
+        File[] files = TrenditStoragePaths.backups(getContext()).listFiles();
+        if (files == null) return 0;
+        int count = 0;
+        for (File file : files) {
+            if (file.isFile() && (file.getName().endsWith(".trnd")
+                    || file.getName().endsWith(".tbackup"))) count++;
+        }
+        return count;
     }
 
     private SecretKey getOrCreateArchiveKey() throws Exception {
         KeyStore keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER);
         keyStore.load(null);
-
         if (keyStore.containsAlias(ARCHIVE_KEY_ALIAS)) {
-            return ((KeyStore.SecretKeyEntry)
-                    keyStore.getEntry(ARCHIVE_KEY_ALIAS, null))
-                    .getSecretKey();
+            KeyStore.Entry entry = keyStore.getEntry(ARCHIVE_KEY_ALIAS, null);
+            if (entry instanceof KeyStore.SecretKeyEntry) {
+                return ((KeyStore.SecretKeyEntry) entry).getSecretKey();
+            }
+            throw new Exception("Private chat archive key is invalid.");
         }
 
         KeyGenerator generator = KeyGenerator.getInstance(
-                KeyProperties.KEY_ALGORITHM_AES,
-                KEYSTORE_PROVIDER
-        );
-
-        KeyGenParameterSpec specification =
-                new KeyGenParameterSpec.Builder(
-                        ARCHIVE_KEY_ALIAS,
-                        KeyProperties.PURPOSE_ENCRYPT
-                                | KeyProperties.PURPOSE_DECRYPT
-                )
+                KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER);
+        KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
+                ARCHIVE_KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(
-                        KeyProperties.ENCRYPTION_PADDING_NONE
-                )
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(256)
                 .setRandomizedEncryptionRequired(true)
                 .build();
-
-        generator.init(specification);
+        generator.init(spec);
         return generator.generateKey();
     }
 
     private String sha256(String value) throws Exception {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-
-        byte[] hash = digest.digest(
-                value.getBytes(StandardCharsets.UTF_8)
-        );
-
+        byte[] hash = MessageDigest.getInstance("SHA-256")
+                .digest(value.getBytes(StandardCharsets.UTF_8));
         StringBuilder output = new StringBuilder();
-
-        for (byte item : hash) {
-            output.append(String.format(Locale.US, "%02x", item & 0xff));
-        }
-
+        for (byte item : hash) output.append(String.format(Locale.US, "%02x", item & 0xff));
         return output.toString();
     }
 
     private boolean isSafeFileName(String fileName) {
-        return fileName != null
-                && !fileName.trim().isEmpty()
-                && fileName.matches("[A-Za-z0-9._-]+")
-                && !fileName.contains("..");
+        return fileName != null && !fileName.trim().isEmpty()
+                && fileName.matches("[A-Za-z0-9._-]+") && !fileName.contains("..");
     }
 
-    private int countBackupFiles() {
-        if (backupDirectory == null) {
-            return 0;
+    private static void replaceFile(File temporary, File destination) throws Exception {
+        File previous = new File(destination.getParentFile(), destination.getName() + ".previous");
+        if (previous.exists()) previous.delete();
+        boolean hadPrevious = destination.exists();
+        if (hadPrevious && !destination.renameTo(previous)) {
+            throw new Exception("Could not preserve the previous archive.");
         }
-
-        File[] files = backupDirectory.listFiles();
-
-        if (files == null) {
-            return 0;
+        if (!temporary.renameTo(destination)) {
+            if (hadPrevious) previous.renameTo(destination);
+            throw new Exception("Could not save encrypted chat archive.");
         }
-
-        int count = 0;
-
-        for (File file : files) {
-            if (file.isFile() && file.getName().endsWith(".trnd")) {
-                count++;
-            }
-        }
-
-        return count;
+        if (previous.exists()) previous.delete();
     }
 
-    private long calculateNextBackup(
-            long lastBackupTime,
-            int frequencyDays,
-            boolean automaticEnabled
-    ) {
-        if (!automaticEnabled) {
-            return 0L;
+    private JSObject driveFileToJson(DriveBackupClient.BackupFile file) {
+        JSObject item = new JSObject();
+        item.put("id", file.id);
+        item.put("name", file.name);
+        item.put("mimeType", file.mimeType);
+        item.put("modifiedTime", file.modifiedTime);
+        item.put("createdTime", file.createdTime);
+        item.put("size", file.size);
+        return item;
+    }
+
+    private static final class TimeUnitDays {
+        static long toMillis(int days) {
+            return days * 24L * 60L * 60L * 1000L;
         }
-
-        long interval = frequencyDays * 24L * 60L * 60L * 1000L;
-
-        if (lastBackupTime <= 0L) {
-            return System.currentTimeMillis();
-        }
-
-        return lastBackupTime + interval;
     }
 
     @Override
     protected void handleOnDestroy() {
         super.handleOnDestroy();
-
-        if (executor != null) {
-            executor.shutdown();
-        }
+        if (executor != null) executor.shutdown();
+        if (driveClient != null) driveClient.shutdown();
     }
 }

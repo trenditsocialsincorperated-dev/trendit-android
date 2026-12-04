@@ -1,41 +1,49 @@
-# Trendit encrypted local storage — first milestone
+# Trendit encrypted local storage — Android milestone
 
-## Android folder
+## Storage layout
 
-The native Android storage plugin initialises this folder on Android 10 and later:
+On Android, Trendit creates this folder automatically:
 
 `Android/media/com.trendit.app/Trendit/`
 
-On Android 9 and earlier, it uses the app-specific external files directory because the modern `Android/media` app namespace is not consistently available on those releases.
+If Android does not provide a writable external media directory, Trendit falls back to its private app files directory.
 
-- `Databases/` — one encrypted snapshot file per DM thread (`.tdb.enc`).
-- `Backups/` — encrypted backup containers (`.tbackup`).
-- `Media/Private Attachments/` — reserved for the next attachment-encryption milestone.
-- `Media/Voice Notes/` — reserved for the next attachment-encryption milestone.
-- `Profile/` — reserved for private profile cache work.
+```text
+Trendit/
+├── Data/
+│   ├── Databases/                 # Encrypted private-chat snapshots
+│   ├── Media/
+│   │   ├── Private Attachments/   # Reserved; not populated yet
+│   │   └── Voice Notes/           # Reserved; not populated yet
+│   └── Profile/                   # Reserved; not populated yet
+└── Backups/
+    ├── *.tbackup                  # Automatic, device-bound backups
+    └── *.trnd                     # Portable password-protected backups
+```
 
-The directory is created automatically when the Android app starts.
+This storage update does not implement post/Reel download handling. The backup folder is reserved for Trendit backup data, not downloaded posts or media.
 
-## Cryptography
+## Encryption formats
 
-- Thread snapshots are encrypted using AES-256-GCM.
-- Backup containers are also encrypted using AES-256-GCM.
-- The AES key is generated and retained by Android Keystore under the alias `trendit_local_archive_key`.
-- A fresh GCM IV is generated for every encryption operation. The encrypted file begins with the `TRN1` format marker, followed by the IV and authenticated ciphertext.
-- Thread filenames are SHA-256 hashes of their thread IDs; readable participant IDs are not used in filenames.
+- Private-chat snapshots use AES-256-GCM. The key is generated and retained by Android Keystore under `trendit_local_archive_key`. Each thread filename is a SHA-256 hash of its thread ID. Snapshot files use the `TRN1` marker, followed by a 12-byte IV and authenticated ciphertext.
+- Automatic `.tbackup` files use AES-256-GCM with a separate Android Keystore key, `trendit_auto_backup_key_v1`. Each file contains the `TRNDAUTO1` marker, format version, IV, and encrypted ZIP data. The five newest automatic backups are retained.
+- Manual `.trnd` backups retain the portable `TRNDBKUP` version-1 format: marker, version, PBKDF2 iteration count, salt, IV, and AES-GCM-encrypted ZIP data. The password must contain at least 10 characters.
+- Google Drive uploads use the Drive `appDataFolder` area. Files uploaded there are already encrypted backup containers; Drive does not receive plaintext archive contents.
 
-## Automatic backups
+## Automatic scheduling
 
-Android WorkManager schedules unique periodic work at 1, 7, 30, or 90 day intervals. Automatic backups are enabled by default at one day. Disabling the setting cancels periodic work but does not delete existing backups. The app retains the five newest `.tbackup` files. Users can create a backup immediately from Settings.
+WorkManager schedules unique periodic work at 1, 7, 30, or 90 day intervals. Automatic backups are enabled by default at one day. Disabling the setting cancels periodic work but keeps existing backups. The Settings page's **Back Up Now** action creates an immediate Keystore-encrypted `.tbackup`.
 
-WorkManager is best-effort: Android battery, storage, and background-execution policies can delay a scheduled run.
+WorkManager is best-effort. Android battery, storage, and background-execution policies can delay scheduled work.
 
-## Important limitations of this milestone
+## Scope and limitations
 
-1. The app's existing Firebase Firestore DM implementation remains the live source of truth. This change creates encrypted local snapshots; it does not encrypt Firestore message fields or make the current messaging system end-to-end encrypted.
-2. The current snapshot captures message records observed by the Android app while a thread is open. A complete account-wide local archive needs a sync/import strategy for every thread, including messages not opened on that device.
-3. The Keystore key is device-bound and is not exported. Backups cannot yet be restored on another phone, and app removal/key loss can make the external encrypted files unreadable. A user-controlled recovery key and verified restore flow are required before advertising cross-device backup.
-4. Media directories are created but attachments are not yet copied into encrypted local storage. That is a separate implementation milestone.
-5. The current archive format is encrypted JSON snapshots, not SQLCipher. A SQLCipher-backed local database and transactional migration should be considered before treating this as the final database architecture.
+1. Firebase Firestore remains the live source of truth. The local archive does not encrypt Firestore message fields and does not make messaging end-to-end encrypted.
+2. The Android app archives message snapshots observed while a thread is open. It does not yet sync every account thread or recover messages never loaded on that device.
+3. Automatic `.tbackup` files are device-bound and cannot be decrypted on a different phone. App removal or loss of the Android Keystore key can make them unrecoverable.
+4. Manual `.trnd` containers are password-protected and can be restored on another device, but chat snapshot files inside them are still encrypted with the original device's Keystore key. Portable chat-archive recovery needs a separate user-controlled recovery-key design.
+5. The media and profile folders are created but attachments, voice notes, downloaded posts, profile caches, and the rest of the app's Firestore data are not yet copied into encrypted local storage.
+6. The chat archive currently stores encrypted JSON snapshots, not a SQLCipher database. It is not a replacement for the live Firestore message store.
+7. Google Drive authorization is a separate user-consent flow from Trendit's normal sign-in. Drive access tokens are held in memory for the current app process; after the access token expires or the app restarts, the user may need to authorize again. Disconnecting clears Trendit's local token state; it does not revoke Google's consent.
 
-Do not describe this milestone as full end-to-end encryption or WhatsApp-equivalent backup parity.
+Do not describe this milestone as full end-to-end encryption, full account-wide backup, or WhatsApp-equivalent backup parity.

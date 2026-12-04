@@ -1,4 +1,3 @@
-
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
 export interface TrenditBackupStatus {
@@ -8,28 +7,49 @@ export interface TrenditBackupStatus {
   nextBackupTime?: number | null;
   storagePath?: string;
   backupCount?: number;
+
+  // Compatibility fields consumed by the existing SettingsPage.
+  enabled: boolean;
+  intervalDays: number;
+  lastBackupAt?: number | null;
+  lastBackupFile?: string;
+}
+
+interface NativeBackupStatus {
+  automaticEnabled?: boolean;
+  frequencyDays?: number;
+  lastBackupTime?: number | null;
+  nextBackupTime?: number | null;
+  storagePath?: string;
+  backupCount?: number;
+  enabled?: boolean;
+  intervalDays?: number;
+  lastBackupAt?: number | null;
+  lastBackupFile?: string;
 }
 
 interface TrenditStorageNativePlugin {
-  initializeTrenditStorage(): Promise<TrenditBackupStatus>;
+  initializeTrenditStorage(): Promise<NativeBackupStatus>;
   isTrenditNativeStorageAvailable(): Promise<{ available: boolean }>;
-  createLocalBackup(options: { password: string }): Promise<unknown>;
+  createLocalBackup(options?: { password?: string }): Promise<NativeBackupStatus & {
+    success?: boolean;
+    fileName?: string;
+    size?: number;
+  }>;
   restoreLocalBackup(options: {
     fileName: string;
-    password: string;
+    password?: string;
   }): Promise<unknown>;
   listLocalBackups(): Promise<{ backups: unknown[] }>;
   deleteLocalBackup(options: { fileName: string }): Promise<unknown>;
   updateTrenditBackupSettings(options: {
     automaticEnabled: boolean;
     frequencyDays: number;
-  }): Promise<TrenditBackupStatus>;
+  }): Promise<NativeBackupStatus>;
 
   authorizeDriveAccess(): Promise<unknown>;
-  uploadLocalBackupToDrive(options: {
-    fileName: string;
-  }): Promise<unknown>;
-  listDriveBackups(): Promise<unknown>;
+  uploadLocalBackupToDrive(options: { fileName: string }): Promise<unknown>;
+  listDriveBackups(): Promise<{ backups: unknown[] }>;
   downloadDriveBackup(options: {
     fileId: string;
     fileName: string;
@@ -39,15 +59,15 @@ interface TrenditStorageNativePlugin {
     fileName: string;
     password: string;
   }): Promise<unknown>;
-  deleteDriveBackup(options: {
-    fileId: string;
-  }): Promise<unknown>;
+  deleteDriveBackup(options: { fileId: string }): Promise<unknown>;
   disconnectBackupAccount(): Promise<unknown>;
+  archiveThreadMessages(options: {
+    threadId: string;
+    messages: unknown[];
+  }): Promise<unknown>;
 }
 
-const NativeStorage = registerPlugin<TrenditStorageNativePlugin>(
-  'TrenditStorage'
-);
+const NativeStorage = registerPlugin<TrenditStorageNativePlugin>('TrenditStorage');
 
 const isNativeAndroid = () =>
   Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
@@ -56,9 +76,27 @@ const unavailable = (): never => {
   throw new Error('Trendit native storage is available only in the Android app.');
 };
 
+function normalizeStatus(raw: NativeBackupStatus): TrenditBackupStatus {
+  const enabled = raw.automaticEnabled ?? raw.enabled ?? true;
+  const intervalDays = raw.frequencyDays ?? raw.intervalDays ?? 1;
+  const lastBackupAt = raw.lastBackupTime ?? raw.lastBackupAt ?? null;
+
+  return {
+    automaticEnabled: enabled,
+    frequencyDays: intervalDays,
+    lastBackupTime: lastBackupAt,
+    nextBackupTime: raw.nextBackupTime ?? null,
+    storagePath: raw.storagePath,
+    backupCount: raw.backupCount,
+    enabled,
+    intervalDays,
+    lastBackupAt,
+    lastBackupFile: raw.lastBackupFile ?? '',
+  };
+}
+
 export async function isTrenditNativeStorageAvailable(): Promise<boolean> {
   if (!isNativeAndroid()) return false;
-
   try {
     const result = await NativeStorage.isTrenditNativeStorageAvailable();
     return result.available;
@@ -69,20 +107,21 @@ export async function isTrenditNativeStorageAvailable(): Promise<boolean> {
 
 export async function initializeTrenditStorage(): Promise<TrenditBackupStatus | null> {
   if (!isNativeAndroid()) return null;
-  return NativeStorage.initializeTrenditStorage();
+  return normalizeStatus(await NativeStorage.initializeTrenditStorage());
 }
 
-export async function createTrenditBackup(password: string) {
+export async function createTrenditBackup(password?: string): Promise<TrenditBackupStatus> {
   if (!isNativeAndroid()) return unavailable();
-  return NativeStorage.createLocalBackup({ password });
+  const result = await NativeStorage.createLocalBackup(password ? { password } : {});
+  return normalizeStatus(result);
 }
 
-export async function restoreTrenditBackup(
-  fileName: string,
-  password: string
-) {
+export async function restoreTrenditBackup(fileName: string, password?: string) {
   if (!isNativeAndroid()) return unavailable();
-  return NativeStorage.restoreLocalBackup({ fileName, password });
+  return NativeStorage.restoreLocalBackup({
+    fileName,
+    ...(password ? { password } : {}),
+  });
 }
 
 export async function listTrenditBackups() {
@@ -98,13 +137,13 @@ export async function deleteTrenditBackup(fileName: string) {
 export async function updateTrenditBackupSettings(
   automaticEnabled: boolean,
   frequencyDays: number
-) {
+): Promise<TrenditBackupStatus> {
   if (!isNativeAndroid()) return unavailable();
-
-  return NativeStorage.updateTrenditBackupSettings({
+  const result = await NativeStorage.updateTrenditBackupSettings({
     automaticEnabled,
     frequencyDays,
   });
+  return normalizeStatus(result);
 }
 
 export async function authorizeTrenditDrive() {
@@ -122,10 +161,7 @@ export async function listTrenditDriveBackups() {
   return NativeStorage.listDriveBackups();
 }
 
-export async function downloadTrenditDriveBackup(
-  fileId: string,
-  fileName: string
-) {
+export async function downloadTrenditDriveBackup(fileId: string, fileName: string) {
   if (!isNativeAndroid()) return unavailable();
   return NativeStorage.downloadDriveBackup({ fileId, fileName });
 }
@@ -136,12 +172,7 @@ export async function restoreTrenditDriveBackup(
   password: string
 ) {
   if (!isNativeAndroid()) return unavailable();
-
-  return NativeStorage.restoreDriveBackup({
-    fileId,
-    fileName,
-    password,
-  });
+  return NativeStorage.restoreDriveBackup({ fileId, fileName, password });
 }
 
 export async function deleteTrenditDriveBackup(fileId: string) {
@@ -153,25 +184,11 @@ export async function disconnectTrenditBackupAccount() {
   if (!isNativeAndroid()) return unavailable();
   return NativeStorage.disconnectBackupAccount();
 }
+
 export async function archiveThreadMessages(
   threadId: string,
   messages: unknown[]
 ): Promise<void> {
   if (!isNativeAndroid()) return;
-
-  const plugin = NativeStorage as TrenditStorageNativePlugin & {
-    archiveThreadMessages?: (options: {
-      threadId: string;
-      messages: unknown[];
-    }) => Promise<void>;
-  };
-
-  if (typeof plugin.archiveThreadMessages !== 'function') {
-    console.warn(
-      'Trendit native message archiving is not implemented yet.'
-    );
-    return;
-  }
-
-  await plugin.archiveThreadMessages({ threadId, messages });
+  await NativeStorage.archiveThreadMessages({ threadId, messages });
 }

@@ -1,8 +1,6 @@
-
-package com.trendit.app;
+package com.trendit.app.storage;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -26,43 +24,21 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class DriveBackupClient {
-
     private static final String TAG = "TrenditDriveBackup";
-
-    private static final String API_BASE =
-            "https://www.googleapis.com/drive/v3/files";
-
-    private static final String UPLOAD_BASE =
-            "https://www.googleapis.com/upload/drive/v3/files";
-
+    private static final String API_BASE = "https://www.googleapis.com/drive/v3/files";
+    private static final String UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3/files";
     private static final String APP_DATA_FOLDER = "appDataFolder";
-
     private static final String PREFS = "trendit_drive_account";
-    private static final String PREF_TRENDIT_ACCOUNT = "trendit_google_account";
-    private static final String PREF_BACKUP_ACCOUNT = "dedicated_backup_account";
-    private static final String PREF_USE_TRENDIT_ACCOUNT = "use_trendit_account";
-
+    private static final String PREF_ACCOUNT = "connected_account";
     private static final int CONNECT_TIMEOUT = 30000;
     private static final int READ_TIMEOUT = 60000;
-
     private static final int BUFFER_SIZE = 64 * 1024;
 
-    private final Context context;
-    private final ExecutorService executor;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
     public interface Callback<T> {
         void onSuccess(T result);
         void onError(Exception error);
-    }
-
-    public static final class AccountInfo {
-        public final String email;
-        public final boolean dedicatedAccount;
-
-        public AccountInfo(String email, boolean dedicatedAccount) {
-            this.email = email;
-            this.dedicatedAccount = dedicatedAccount;
-        }
     }
 
     public static final class BackupFile {
@@ -73,439 +49,210 @@ public final class DriveBackupClient {
         public final String createdTime;
         public final long size;
 
-        public BackupFile(
-                String id,
-                String name,
-                String mimeType,
-                String modifiedTime,
-                String createdTime,
-                long size
-        ) {
-            this.id = id;
-            this.name = name;
-            this.mimeType = mimeType;
-            this.modifiedTime = modifiedTime;
-            this.createdTime = createdTime;
-            this.size = size;
-        }
-
-        static BackupFile fromJson(JSONObject json) {
-            return new BackupFile(
-                    json.optString("id", ""),
-                    json.optString("name", ""),
-                    json.optString("mimeType", ""),
-                    json.optString("modifiedTime", ""),
-                    json.optString("createdTime", ""),
-                    json.optLong("size", 0L)
-            );
+        BackupFile(JSONObject json) {
+            id = json.optString("id", "");
+            name = json.optString("name", "");
+            mimeType = json.optString("mimeType", "");
+            modifiedTime = json.optString("modifiedTime", "");
+            createdTime = json.optString("createdTime", "");
+            size = json.optLong("size", 0L);
         }
     }
+
+    private final Context context;
 
     public DriveBackupClient(Context context) {
         this.context = context.getApplicationContext();
-        this.executor = Executors.newSingleThreadExecutor();
     }
 
-    private SharedPreferences preferences() {
-        return context.getSharedPreferences(
-                PREFS,
-                Context.MODE_PRIVATE
-        );
+    public void setConnectedAccount(String email) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(PREF_ACCOUNT, email == null ? "" : email).apply();
     }
 
-    public void setTrenditGoogleAccount(String email) {
-        preferences().edit()
-                .putString(PREF_TRENDIT_ACCOUNT, email)
-                .putBoolean(PREF_USE_TRENDIT_ACCOUNT, true)
-                .apply();
+    public void disconnect() {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().remove(PREF_ACCOUNT).apply();
     }
 
-    public void setDedicatedBackupAccount(String email) {
-        preferences().edit()
-                .putString(PREF_BACKUP_ACCOUNT, email)
-                .putBoolean(PREF_USE_TRENDIT_ACCOUNT, false)
-                .apply();
-    }
-
-    public void setBackupAccount(String email) {
-        setDedicatedBackupAccount(email);
-    }
-
-    public void useTrenditGoogleAccount() {
-        preferences().edit()
-                .putBoolean(PREF_USE_TRENDIT_ACCOUNT, true)
-                .apply();
-    }
-
-    public AccountInfo getSelectedAccount() {
-        SharedPreferences prefs = preferences();
-
-        boolean useTrendit = prefs.getBoolean(
-                PREF_USE_TRENDIT_ACCOUNT,
-                true
-        );
-
-        String email = useTrendit
-                ? prefs.getString(PREF_TRENDIT_ACCOUNT, "")
-                : prefs.getString(PREF_BACKUP_ACCOUNT, "");
-
-        return new AccountInfo(
-                email == null ? "" : email,
-                !useTrendit
-        );
-    }
-
-    public String getBackupAccount() {
-        AccountInfo account = getSelectedAccount();
-        return account.email;
-    }
-
-    public boolean isUsingTrenditGoogleAccount() {
-        return preferences().getBoolean(
-                PREF_USE_TRENDIT_ACCOUNT,
-                true
-        );
-    }
-
-    public void clearDedicatedBackupAccount() {
-        preferences().edit()
-                .remove(PREF_BACKUP_ACCOUNT)
-                .putBoolean(PREF_USE_TRENDIT_ACCOUNT, true)
-                .apply();
-    }
-
-    public void disconnectBackupAccount() {
-        preferences().edit()
-                .remove(PREF_BACKUP_ACCOUNT)
-                .remove(PREF_TRENDIT_ACCOUNT)
-                .putBoolean(PREF_USE_TRENDIT_ACCOUNT, true)
-                .apply();
-    }
-
-    public void uploadBackup(
-            String accessToken,
-            File backup,
-            String remoteName,
-            Callback<BackupFile> callback
-    ) {
-        execute(callback, () -> {
+    public void uploadBackup(String token, File backup, String remoteName,
+                             Callback<BackupFile> callback) {
+        execute(() -> {
             if (backup == null || !backup.isFile()) {
                 throw new Exception("The local backup file does not exist.");
             }
-
             if (remoteName == null || remoteName.trim().isEmpty()) {
                 throw new Exception("A backup file name is required.");
             }
 
             String boundary = "TrenditBoundary-" + UUID.randomUUID();
-
             JSONObject metadata = new JSONObject();
             metadata.put("name", remoteName);
-            metadata.put(
-                    "parents",
-                    new JSONArray().put(APP_DATA_FOLDER)
-            );
+            metadata.put("parents", new JSONArray().put(APP_DATA_FOLDER));
 
             HttpURLConnection connection = openConnection(
                     UPLOAD_BASE + "?uploadType=multipart&fields=id,name,mimeType,modifiedTime,createdTime,size",
-                    accessToken,
-                    "POST"
-            );
+                    token, "POST");
+            try {
+                connection.setDoOutput(true);
+                connection.setChunkedStreamingMode(BUFFER_SIZE);
+                connection.setRequestProperty("Content-Type",
+                        "multipart/related; boundary=" + boundary);
 
-            connection.setDoOutput(true);
-            connection.setRequestProperty(
-                    "Content-Type",
-                    "multipart/related; boundary=" + boundary
-            );
-
-            try (OutputStream output = new BufferedOutputStream(
-                    connection.getOutputStream())) {
-
-                writeText(output, "--" + boundary + "\r\n");
-                writeText(output, "Content-Type: application/json; charset=UTF-8\r\n\r\n");
-                writeText(output, metadata.toString() + "\r\n");
-
-                writeText(output, "--" + boundary + "\r\n");
-                writeText(output, "Content-Type: application/octet-stream\r\n\r\n");
-
-                try (InputStream input = new BufferedInputStream(
-                        new FileInputStream(backup))) {
-
-                    byte[] buffer = new byte[BUFFER_SIZE];
-                    int read;
-
-                    while ((read = input.read(buffer)) != -1) {
-                        output.write(buffer, 0, read);
-                    }
+                try (OutputStream output = new BufferedOutputStream(connection.getOutputStream());
+                     InputStream input = new BufferedInputStream(new FileInputStream(backup))) {
+                    writeText(output, "--" + boundary + "\r\n");
+                    writeText(output, "Content-Type: application/json; charset=UTF-8\r\n\r\n");
+                    writeText(output, metadata.toString() + "\r\n");
+                    writeText(output, "--" + boundary + "\r\n");
+                    writeText(output, "Content-Type: application/octet-stream\r\n\r\n");
+                    copy(input, output);
+                    writeText(output, "\r\n--" + boundary + "--\r\n");
+                    output.flush();
                 }
 
-                writeText(output, "\r\n--" + boundary + "--\r\n");
-                output.flush();
+                return new BackupFile(readJsonResponse(connection));
+            } finally {
+                connection.disconnect();
             }
-
-            JSONObject response = readJsonResponse(connection);
-            connection.disconnect();
-
-            return BackupFile.fromJson(response);
         }, callback);
     }
 
-    public void listBackups(
-            String accessToken,
-            Callback<List<BackupFile>> callback
-    ) {
-        execute(callback, () -> {
+    public void listBackups(String token, Callback<List<BackupFile>> callback) {
+        execute(() -> {
             String query = "'appDataFolder' in parents and trashed=false";
-
-            String url = API_BASE
-                    + "?spaces=appDataFolder"
-                    + "&q=" + encode(query)
-                    + "&pageSize=1000"
-                    + "&orderBy=createdTime%20desc"
+            String url = API_BASE + "?spaces=appDataFolder&q=" + encode(query)
+                    + "&pageSize=1000&orderBy=createdTime%20desc"
                     + "&fields=files(id,name,mimeType,modifiedTime,createdTime,size)";
-
-            HttpURLConnection connection = openConnection(
-                    url,
-                    accessToken,
-                    "GET"
-            );
-
-            JSONObject response = readJsonResponse(connection);
-            connection.disconnect();
-
-            JSONArray files = response.optJSONArray("files");
-            List<BackupFile> result = new ArrayList<>();
-
-            if (files != null) {
-                for (int i = 0; i < files.length(); i++) {
-                    JSONObject item = files.optJSONObject(i);
-
-                    if (item != null) {
-                        result.add(BackupFile.fromJson(item));
+            HttpURLConnection connection = openConnection(url, token, "GET");
+            try {
+                JSONObject response = readJsonResponse(connection);
+                JSONArray files = response.optJSONArray("files");
+                List<BackupFile> result = new ArrayList<>();
+                if (files != null) {
+                    for (int i = 0; i < files.length(); i++) {
+                        JSONObject item = files.optJSONObject(i);
+                        if (item != null) result.add(new BackupFile(item));
                     }
                 }
+                return result;
+            } finally {
+                connection.disconnect();
             }
-
-            return result;
         }, callback);
     }
 
-    public void downloadBackup(
-            String accessToken,
-            String fileId,
-            File destination,
-            Callback<File> callback
-    ) {
-        execute(callback, () -> {
+    public void downloadBackup(String token, String fileId, File destination,
+                               Callback<File> callback) {
+        execute(() -> {
             if (fileId == null || fileId.trim().isEmpty()) {
                 throw new Exception("Google Drive backup ID is missing.");
             }
-
-            if (destination == null) {
-                throw new Exception("Download destination is missing.");
-            }
+            if (destination == null) throw new Exception("Download destination is missing.");
 
             File parent = destination.getParentFile();
-
-            if (parent == null || (!parent.exists() && !parent.mkdirs())) {
+            if (parent == null) throw new Exception("Invalid download destination.");
+            if (!parent.isDirectory() && !parent.mkdirs()) {
                 throw new Exception("Could not create download directory.");
             }
 
-            File temporary = new File(
-                    parent,
-                    destination.getName() + ".download"
-            );
-
+            File temporary = new File(parent, destination.getName() + ".download");
             HttpURLConnection connection = openConnection(
-                    API_BASE + "/" + encodePath(fileId) + "?alt=media",
-                    accessToken,
-                    "GET"
-            );
+                    API_BASE + "/" + encodePath(fileId) + "?alt=media", token, "GET");
+            try {
+                int status = connection.getResponseCode();
+                if (status < 200 || status >= 300) throw readHttpError(connection, status);
 
-            try (InputStream input = new BufferedInputStream(
-                         connection.getInputStream());
-                 FileOutputStream output = new FileOutputStream(temporary)) {
-
-                byte[] buffer = new byte[BUFFER_SIZE];
-                int read;
-
-                while ((read = input.read(buffer)) != -1) {
-                    output.write(buffer, 0, read);
+                try (InputStream input = new BufferedInputStream(connection.getInputStream());
+                     FileOutputStream output = new FileOutputStream(temporary)) {
+                    copy(input, output);
+                    output.flush();
+                    output.getFD().sync();
                 }
-
-                output.flush();
-                output.getFD().sync();
-
             } catch (Exception error) {
                 temporary.delete();
-                connection.disconnect();
                 throw error;
+            } finally {
+                connection.disconnect();
             }
 
-            connection.disconnect();
-
-            if (destination.exists() && !destination.delete()) {
-                temporary.delete();
-                throw new Exception("Could not replace existing downloaded backup.");
-            }
-
-            if (!temporary.renameTo(destination)) {
-                temporary.delete();
-                throw new Exception("Could not finalize downloaded backup.");
-            }
-
+            replaceFile(temporary, destination);
             return destination;
         }, callback);
     }
 
-    public void deleteBackup(
-            String accessToken,
-            String fileId,
-            Callback<Boolean> callback
-    ) {
-        execute(callback, () -> {
+    public void deleteBackup(String token, String fileId, Callback<Boolean> callback) {
+        execute(() -> {
             if (fileId == null || fileId.trim().isEmpty()) {
                 throw new Exception("Google Drive backup ID is missing.");
             }
-
             HttpURLConnection connection = openConnection(
-                    API_BASE + "/" + encodePath(fileId),
-                    accessToken,
-                    "DELETE"
-            );
-
-            int status = connection.getResponseCode();
-
-            if (status < 200 || status >= 300) {
-                throw readHttpError(connection, status);
+                    API_BASE + "/" + encodePath(fileId), token, "DELETE");
+            try {
+                int status = connection.getResponseCode();
+                if (status < 200 || status >= 300) throw readHttpError(connection, status);
+                return true;
+            } finally {
+                connection.disconnect();
             }
-
-            connection.disconnect();
-            return true;
         }, callback);
     }
 
-    private HttpURLConnection openConnection(
-            String url,
-            String accessToken,
-            String method
-    ) throws Exception {
-
-        if (accessToken == null || accessToken.trim().isEmpty()) {
-            throw new Exception(
-                    "Google Drive authorization is missing. Please reconnect your account."
-            );
+    private HttpURLConnection openConnection(String url, String token, String method)
+            throws Exception {
+        if (token == null || token.trim().isEmpty()) {
+            throw new Exception("Google Drive is not authorized. Connect Drive again.");
         }
-
-        HttpURLConnection connection = (HttpURLConnection)
-                new URL(url).openConnection();
-
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         connection.setRequestMethod(method);
         connection.setConnectTimeout(CONNECT_TIMEOUT);
         connection.setReadTimeout(READ_TIMEOUT);
-        connection.setRequestProperty(
-                "Authorization",
-                "Bearer " + accessToken
-        );
-        connection.setRequestProperty(
-                "Accept",
-                "application/json"
-        );
-
+        connection.setRequestProperty("Authorization", "Bearer " + token);
+        connection.setRequestProperty("Accept", "application/json");
         return connection;
     }
 
-    private JSONObject readJsonResponse(
-            HttpURLConnection connection
-    ) throws Exception {
-
+    private JSONObject readJsonResponse(HttpURLConnection connection) throws Exception {
         int status = connection.getResponseCode();
-
-        if (status < 200 || status >= 300) {
-            throw readHttpError(connection, status);
-        }
-
+        if (status < 200 || status >= 300) throw readHttpError(connection, status);
         try (InputStream input = connection.getInputStream();
              ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-
-            byte[] buffer = new byte[8192];
-            int read;
-
-            while ((read = input.read(buffer)) != -1) {
-                output.write(buffer, 0, read);
-            }
-
-            return new JSONObject(
-                    new String(
-                            output.toByteArray(),
-                            StandardCharsets.UTF_8
-                    )
-            );
+            copy(input, output);
+            return new JSONObject(new String(output.toByteArray(), StandardCharsets.UTF_8));
         }
     }
 
-    private Exception readHttpError(
-            HttpURLConnection connection,
-            int status
-    ) {
+    private Exception readHttpError(HttpURLConnection connection, int status) {
         String message = "Google Drive request failed (HTTP " + status + ").";
-
         try {
             InputStream errorStream = connection.getErrorStream();
-
             if (errorStream != null) {
                 try (InputStream input = errorStream;
                      ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-
-                    byte[] buffer = new byte[4096];
-                    int read;
-
-                    while ((read = input.read(buffer)) != -1) {
-                        output.write(buffer, 0, read);
-                    }
-
-                    JSONObject error = new JSONObject(
-                            new String(
-                                    output.toByteArray(),
-                                    StandardCharsets.UTF_8
-                            )
-                    );
-
-                    JSONObject details = error.optJSONObject("error");
-
-                    if (details != null) {
-                        message = details.optString("message", message);
-                    }
+                    copy(input, output);
+                    JSONObject json = new JSONObject(
+                            new String(output.toByteArray(), StandardCharsets.UTF_8));
+                    JSONObject details = json.optJSONObject("error");
+                    if (details != null) message = details.optString("message", message);
                 }
             }
-        } catch (Exception ignored) {
-            Log.w(TAG, "Could not read Google Drive error response.");
-        } finally {
-            connection.disconnect();
+        } catch (Exception error) {
+            Log.w(TAG, "Could not parse Google Drive error response.", error);
         }
-
         return new Exception(message);
     }
 
-    private void execute(
-            Callback<?> callback,
-            Operation<?> operation,
-            Callback callbackTarget
-    ) {
+    private <T> void execute(Operation<T> operation, Callback<T> callback) {
         if (executor.isShutdown()) {
-            callbackTarget.onError(
-                    new Exception("Google Drive client has been closed.")
-            );
+            callback.onError(new Exception("Google Drive client has been closed."));
             return;
         }
-
         executor.execute(() -> {
             try {
-                Object result = operation.run();
-                callbackTarget.onSuccess(result);
+                callback.onSuccess(operation.run());
             } catch (Exception error) {
                 Log.e(TAG, "Google Drive operation failed.", error);
-                callbackTarget.onError(error);
+                callback.onError(error);
             }
         });
     }
@@ -514,10 +261,13 @@ public final class DriveBackupClient {
         T run() throws Exception;
     }
 
-    private static void writeText(
-            OutputStream output,
-            String value
-    ) throws Exception {
+    private static void copy(InputStream input, OutputStream output) throws Exception {
+        byte[] buffer = new byte[BUFFER_SIZE];
+        int read;
+        while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+    }
+
+    private static void writeText(OutputStream output, String value) throws Exception {
         output.write(value.getBytes(StandardCharsets.UTF_8));
     }
 
@@ -526,8 +276,21 @@ public final class DriveBackupClient {
     }
 
     private static String encodePath(String value) throws Exception {
-        return java.net.URLEncoder.encode(value, "UTF-8")
-                .replace("+", "%20");
+        return java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20");
+    }
+
+    private static void replaceFile(File temporary, File destination) throws Exception {
+        File previous = new File(destination.getParentFile(), destination.getName() + ".previous");
+        if (previous.exists()) previous.delete();
+        boolean hadPrevious = destination.exists();
+        if (hadPrevious && !destination.renameTo(previous)) {
+            throw new Exception("Could not preserve existing downloaded backup.");
+        }
+        if (!temporary.renameTo(destination)) {
+            if (hadPrevious) previous.renameTo(destination);
+            throw new Exception("Could not finalize downloaded backup.");
+        }
+        if (previous.exists()) previous.delete();
     }
 
     public void shutdown() {

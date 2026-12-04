@@ -54,7 +54,7 @@ export const SettingsPage: React.FC = () => {
   const [savingPrefKey, setSavingPrefKey] = useState<string | null>(null);
   const [backupStatus, setBackupStatus] = useState<TrenditBackupStatus | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
-  const nativeStorageAvailable = isTrenditNativeStorageAvailable();
+  const [nativeStorageAvailable, setNativeStorageAvailable] = useState(false);
 
   const prefs: Required<UserPreferences> = {
     notifyLikes: userProfile?.preferences?.notifyLikes ?? true,
@@ -72,6 +72,20 @@ export const SettingsPage: React.FC = () => {
   useEffect(() => {
     refreshDiagnostics();
   }, [refreshDiagnostics]);
+
+  useEffect(() => {
+    let active = true;
+    isTrenditNativeStorageAvailable()
+      .then((available) => {
+        if (active) setNativeStorageAvailable(available);
+      })
+      .catch(() => {
+        if (active) setNativeStorageAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!nativeStorageAvailable) return;
