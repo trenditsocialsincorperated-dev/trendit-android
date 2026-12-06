@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Bell,
   Camera,
@@ -35,7 +36,6 @@ import {
   enableDevicePushNotifications,
   getPushDiagnostics,
 } from '@/services/pushService';
-import { openLiveSupportChat } from '@/services/supportService';
 import { updateUserProfileData } from '@/services/userService';
 import type { PushDiagnosticState, UserPreferences } from '@/types';
 import {
@@ -56,6 +56,7 @@ import {
 } from '@/services/trenditStorageService';
 
 export const SettingsPage: React.FC = () => {
+  const navigate = useNavigate();
   const { firebaseUser, userProfile, signOut } = useAuth();
   const { theme, setTheme } = useTheme();
   const { showToast } = useToast();
@@ -1203,7 +1204,7 @@ export const SettingsPage: React.FC = () => {
         <button
           type="button"
           onClick={() => {
-            openLiveSupportChat();
+            navigate('/support');
             showToast(
               'Opening Trendit Support Centre...',
               'info'
