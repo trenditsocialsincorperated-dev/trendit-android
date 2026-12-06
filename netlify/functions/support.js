@@ -114,10 +114,15 @@ exports.handler = async (event) => {
     if (event.httpMethod === 'GET' && action === 'mine') {
       const snap = await db.collection('supportTickets')
         .where('requesterUid', '==', decoded.uid)
-        .orderBy('updatedAt', 'desc')
         .limit(50)
         .get();
-      return response(200, { tickets: snap.docs.map((doc) => ({ id: doc.id, ...doc.data() })) });
+      const tickets = snap.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+      tickets.sort((a, b) => {
+        const aTime = typeof a.updatedAt?.toMillis === 'function' ? a.updatedAt.toMillis() : 0;
+        const bTime = typeof b.updatedAt?.toMillis === 'function' ? b.updatedAt.toMillis() : 0;
+        return bTime - aTime;
+      });
+      return response(200, { tickets });
     }
 
     if (event.httpMethod === 'GET' && action === 'staff-queue') {
