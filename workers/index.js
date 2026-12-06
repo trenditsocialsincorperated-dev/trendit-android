@@ -286,7 +286,7 @@ async function handleSocialPush(request, env) {
   try {
     const projectId = env.FIREBASE_PROJECT_ID || "trend-it-c7ea4";
     const decoded = await verifyFirebaseIdToken(match[1], projectId);
-    if (decoded.uid === recipientUid) return json({ sent: false, reason: "self-notification" });
+    if (decoded.sub === recipientUid) return json({ sent: false, reason: "self-notification" });
 
     const accessToken = await getGoogleAccessToken(env);
     const pair = await Promise.all([
