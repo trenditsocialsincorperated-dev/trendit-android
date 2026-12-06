@@ -14,7 +14,7 @@ import {
 } from '@/services/supportService';
 
 const statuses: SupportStatus[] = ['open', 'in_progress', 'waiting_for_customer', 'escalated', 'resolved', 'closed'];
-const statusLabel = (value: string) => value.replaceAll('_', ' ').replace(/w/g, (char) => char.toUpperCase());
+const statusLabel = (value: string) => value.replaceAll('_', ' ').replace(/\b\w/g, (char) => char.toUpperCase());
 
 export const SupportDeskPage: React.FC = () => {
   const navigate = useNavigate();
