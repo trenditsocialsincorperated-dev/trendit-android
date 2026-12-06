@@ -65,6 +65,29 @@ async function getStaff(db, uid) {
   return { uid, ...staff };
 }
 
+async function enforceTicketCreationLimit(db, uid) {
+  const ref = db.collection('supportRateLimits').doc(uid);
+  const now = Date.now();
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = snap.exists ? snap.data() || {} : {};
+    const windowStart = Number(data.windowStartMs || 0);
+    const currentCount = now - windowStart >= 60 * 60 * 1000
+      ? 0
+      : Number(data.ticketCount || 0);
+    if (currentCount >= 5) {
+      const error = new Error('Ticket limit reached. Please try again later.');
+      error.statusCode = 429;
+      throw error;
+    }
+    tx.set(ref, {
+      windowStartMs: currentCount === 0 ? now : windowStart,
+      ticketCount: currentCount + 1,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+  });
+}
+
 async function requireTicketAccess(db, ticketId, uid, staff) {
   if (!ticketId || ticketId.length > 160) {
     const error = new Error('A valid ticketId is required.');
@@ -152,6 +175,7 @@ exports.handler = async (event) => {
     if (event.httpMethod !== 'POST') return response(400, { error: 'Unknown action.' });
 
     if (action === 'create') {
+      await enforceTicketCreationLimit(db, decoded.uid);
       const subject = cleanText(body.subject, MAX_SUBJECT_LENGTH);
       const messageText = cleanText(body.message, MAX_TEXT_LENGTH);
       const category = CATEGORIES.includes(body.category) ? body.category : 'other';
