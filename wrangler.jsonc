@@ -1,9 +1,16 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "trendit-android",
+  "main": "./workers/index.js",
   "compatibility_date": "2026-12-06",
   "assets": {
     "directory": "./dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/.netlify/functions/*"]
+  },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "trend-it-c7ea4",
+    "AGORA_APP_ID": "02fde73deba244599248162cca0c8baf"
   }
 }
