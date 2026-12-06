@@ -90,14 +90,39 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const connectedAtMsRef = useRef<number | null>(null);
   const historyWrittenRef = useRef<boolean>(false);
   const callDocUnsubRef = useRef<Unsubscribe | null>(null);
+  const webRingtoneRef = useRef<HTMLAudioElement | null>(null);
+
   const stopRingtone = useCallback(() => {
     const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
     nativePush?.stopIncomingCallAlert?.().catch?.(() => {});
+
+    if (webRingtoneRef.current) {
+      webRingtoneRef.current.pause();
+      webRingtoneRef.current.currentTime = 0;
+    }
   }, []);
 
   const startRingtone = useCallback((callerName = 'Trendit user') => {
     const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
-    nativePush?.startIncomingCallAlert?.({ callerName }).catch?.(() => {});
+
+    // Keep the existing native Android ringtone untouched. The website uses
+    // the supplied full-length MP3 as its incoming call ringtone.
+    if (nativePush?.startIncomingCallAlert) {
+      nativePush.startIncomingCallAlert({ callerName }).catch?.(() => {});
+      return;
+    }
+
+    if (!webRingtoneRef.current) {
+      webRingtoneRef.current = new Audio('/ringtones/trendit-call-ringtone.mp3');
+      webRingtoneRef.current.loop = true;
+      webRingtoneRef.current.preload = 'auto';
+    }
+
+    webRingtoneRef.current.currentTime = 0;
+    void webRingtoneRef.current.play().catch((error) => {
+      // Browsers may block sound until the user has interacted with the page.
+      console.warn('Website call ringtone could not autoplay:', error);
+    });
   }, []);
 
   const cleanupCallState = useCallback(async () => {
