@@ -1,49 +1,105 @@
-declare global {
-  interface Window {
-    Tawk_API?: {
-      maximize?: () => void;
-      toggle?: () => void;
-      showWidget?: () => void;
-    };
-    Tawk_LoadStart?: Date;
-    __trenditTawkLoaded?: boolean;
-  }
+import { auth } from '@/services/firebase';
+
+const SUPPORT_API = '/api/support';
+
+export type SupportStatus =
+  | 'open'
+  | 'in_progress'
+  | 'waiting_for_customer'
+  | 'escalated'
+  | 'resolved'
+  | 'closed';
+
+export type SupportPriority = 'low' | 'normal' | 'high' | 'urgent';
+
+export interface SupportTicket {
+  id: string;
+  ticketNumber: string;
+  requesterUid: string;
+  requesterName?: string;
+  subject: string;
+  category: string;
+  priority: SupportPriority;
+  status: SupportStatus;
+  channel: string;
+  assignedTo?: string | null;
+  lastMessagePreview?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }
 
-export function openLiveSupportChat(): void {
-  if (typeof window === 'undefined') return;
+export interface SupportMessage {
+  id: string;
+  senderUid: string;
+  senderName?: string;
+  senderRole: string;
+  visibility: 'public' | 'internal';
+  text: string;
+  createdAt?: unknown;
+}
 
-  if (!window.__trenditTawkLoaded) {
-    window.__trenditTawkLoaded = true;
-    window.Tawk_API = window.Tawk_API || {};
-    window.Tawk_LoadStart = new Date();
+async function requestSupport<T>(
+  method: 'GET' | 'POST',
+  params: Record<string, string> = {},
+  body?: Record<string, unknown>
+): Promise<T> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('Please sign in to contact Trendit Support.');
 
-    const s1 = document.createElement('script');
-    const s0 = document.getElementsByTagName('script')[0];
-    s1.async = true;
-    s1.src = 'https://embed.tawk.to/6ab54dadcf7a34343bae62dc/default';
-    s1.charset = 'UTF-8';
-    s1.setAttribute('crossorigin', '*');
-    if (s0?.parentNode) {
-      s0.parentNode.insertBefore(s1, s0);
-    } else {
-      document.head.appendChild(s1);
-    }
+  const token = await user.getIdToken();
+  const url = new URL(SUPPORT_API, window.location.origin);
+
+  Object.entries(params).forEach(([key, value]) => {
+    url.searchParams.set(key, value);
+  });
+
+  const response = await fetch(url.toString(), {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+    },
+    ...(method === 'POST' ? { body: JSON.stringify(body || {}) } : {}),
+  });
+
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(result.error || 'The support request could not be completed.');
   }
+  return result as T;
+}
 
-  if (window.Tawk_API && typeof window.Tawk_API.maximize === 'function') {
-    window.Tawk_API.maximize();
-    return;
+export async function getMySupportTickets(): Promise<SupportTicket[]> {
+  const result = await requestSupport<{ tickets: SupportTicket[] }>('GET', { action: 'mine' });
+  return result.tickets || [];
+}
+
+export async function createSupportTicket(input: {
+  subject: string;
+  category: string;
+  priority: SupportPriority;
+  message: string;
+}): Promise<{ ticketId: string; ticketNumber: string }> {
+  return requestSupport('POST', {}, { action: 'create', ...input });
+}
+
+export async function getSupportMessages(ticketId: string): Promise<SupportMessage[]> {
+  const result = await requestSupport<{ messages: SupportMessage[] }>('GET', {
+    action: 'messages',
+    ticketId,
+  });
+  return result.messages || [];
+}
+
+export async function sendSupportReply(
+  ticketId: string,
+  message: string
+): Promise<{ messageId: string }> {
+  return requestSupport('POST', {}, { action: 'reply', ticketId, message });
+}
+
+export async function openLiveSupportChat(): Promise<void> {
+  if (typeof window !== 'undefined') {
+    window.location.assign('/support');
   }
-
-  let attempts = 0;
-  const timer = window.setInterval(() => {
-    attempts += 1;
-    if (window.Tawk_API && typeof window.Tawk_API.maximize === 'function') {
-      window.clearInterval(timer);
-      window.Tawk_API.maximize();
-    } else if (attempts >= 40) {
-      window.clearInterval(timer);
-    }
-  }, 250);
 }
