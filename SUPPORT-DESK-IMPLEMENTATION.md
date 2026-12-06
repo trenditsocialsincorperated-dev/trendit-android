@@ -5,6 +5,7 @@
 The first implementation slice adds a customer-facing, in-app ticket centre and an authenticated Netlify Functions API.
 
 - Customer page: `/support`
+- Agent workspace: `/support/desk` (the API enforces staff access; ordinary customers receive 403)
 - API: `/.netlify/functions/support` (also reachable through `/api/support` via `netlify.toml`)
 - Firebase project: `trend-it-c7ea4`
 - Data store: Cloud Firestore
@@ -67,7 +68,7 @@ Never expose the service-account JSON in frontend variables or commit it to the 
 
 The following are planned follow-up work, not yet implemented:
 - Agent/admin workspace UI.
-- Agent management and team administration UI.
+- Agent management and team administration UI (staff are provisioned manually in Firebase for this initial slice).
 - FCM notifications for new tickets, replies, assignments, and escalations.
 - Attachment uploads and secure download authorization.
 - Email channel adapters and inbound email processing.
