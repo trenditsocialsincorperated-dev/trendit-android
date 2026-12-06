@@ -98,8 +98,22 @@ export async function sendSupportReply(
   return requestSupport('POST', {}, { action: 'reply', ticketId, message });
 }
 
-export async function openLiveSupportChat(): Promise<void> {
-  if (typeof window !== 'undefined') {
-    window.location.assign('/support');
-  }
+
+export async function getSupportQueue(): Promise<SupportTicket[]> {
+  const result = await requestSupport<{ tickets: SupportTicket[] }>('GET', { action: 'staff-queue' });
+  return result.tickets || [];
+}
+
+export async function addInternalSupportNote(
+  ticketId: string,
+  message: string
+): Promise<{ messageId: string }> {
+  return requestSupport('POST', {}, { action: 'internal_note', ticketId, message });
+}
+
+export async function updateSupportTicket(
+  ticketId: string,
+  updates: { status?: SupportStatus; priority?: SupportPriority; assignedTo?: string | null }
+): Promise<{ updated: boolean }> {
+  return requestSupport('POST', {}, { action: 'update', ticketId, ...updates });
 }
