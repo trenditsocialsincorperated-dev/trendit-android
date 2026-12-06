@@ -1,4 +1,3 @@
-const crypto = require('node:crypto');
 const { cert, getApp, getApps, initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { FieldValue, getFirestore } = require('firebase-admin/firestore');
@@ -123,15 +122,12 @@ exports.handler = async (event) => {
 
     if (event.httpMethod === 'GET' && action === 'staff-queue') {
       if (!staff) return response(403, { error: 'Support staff access required.' });
-      const status = cleanText(event.queryStringParameters?.status, 40);
-      let query = db.collection('supportTickets').orderBy('updatedAt', 'desc').limit(75);
-      if (TICKET_STATUSES.includes(status)) {
-        query = db.collection('supportTickets')
-          .where('status', '==', status)
-          .orderBy('updatedAt', 'desc')
-          .limit(75);
-      }
-      const snap = await query.get();
+      // Keep the initial queue query on a single-field index.
+      // The staff UI can filter the returned queue locally.
+      const snap = await db.collection('supportTickets')
+        .orderBy('updatedAt', 'desc')
+        .limit(75)
+        .get();
       return response(200, { tickets: snap.docs.map((doc) => ({ id: doc.id, ...doc.data() })) });
     }
 
