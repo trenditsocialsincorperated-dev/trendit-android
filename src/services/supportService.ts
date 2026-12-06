@@ -1,6 +1,6 @@
 import { auth } from '@/services/firebase';
 
-const SUPPORT_API = '/api/support';
+const SUPPORT_API = '/.netlify/functions/support';
 
 export type SupportStatus =
   | 'open'
