@@ -175,7 +175,6 @@ exports.handler = async (event) => {
     if (event.httpMethod !== 'POST') return response(400, { error: 'Unknown action.' });
 
     if (action === 'create') {
-      await enforceTicketCreationLimit(db, decoded.uid);
       const subject = cleanText(body.subject, MAX_SUBJECT_LENGTH);
       const messageText = cleanText(body.message, MAX_TEXT_LENGTH);
       const category = CATEGORIES.includes(body.category) ? body.category : 'other';
@@ -183,6 +182,7 @@ exports.handler = async (event) => {
       if (subject.length < 4 || messageText.length < 2) {
         return response(400, { error: 'A subject and message are required.' });
       }
+      await enforceTicketCreationLimit(db, decoded.uid);
 
       const userSnap = await db.collection('users').doc(decoded.uid).get();
       const user = userSnap.exists ? userSnap.data() || {} : {};
