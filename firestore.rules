@@ -1,0 +1,255 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // USERS
+    match /users/{userId} {
+      allow read: if signedIn();
+
+      // Profile documents are not a source of staff authorization.
+      // Staff access is verified by trusted server-side records.
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && !request.resource.data.keys().hasAny([
+          'supportRole', 'isAdmin', 'isSupportAgent',
+          'supportAdmin', 'roles', 'permissions'
+        ]);
+
+      allow update: if signedIn()
+        && request.auth.uid == userId
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'supportRole', 'isAdmin', 'isSupportAgent',
+          'supportAdmin', 'roles', 'permissions'
+        ]);
+
+      allow delete: if signedIn() && request.auth.uid == userId;
+
+      match /following/{targetUid} {
+        allow read: if signedIn();
+        allow create, delete: if signedIn()
+          && request.auth.uid == userId
+          && targetUid != request.auth.uid;
+      }
+
+      match /followers/{followerUid} {
+        allow read: if signedIn();
+        allow create, delete: if signedIn()
+          && request.auth.uid == followerUid
+          && userId != request.auth.uid;
+      }
+
+      match /feedEvents/{eventId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+
+        allow create: if signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.keys().hasAll([
+            'postId', 'creatorUid', 'eventType', 'createdAt'
+          ])
+          && request.resource.data.keys().hasOnly([
+            'postId', 'creatorUid', 'eventType', 'createdAt',
+            'watchDurationMs', 'completionPercent'
+          ])
+          && request.resource.data.postId is string
+          && request.resource.data.creatorUid is string
+          && request.resource.data.eventType in [
+            'like', 'unlike', 'bookmark', 'unbookmark',
+            'share', 'video_watch', 'video_complete', 'video_skip'
+          ]
+          && request.resource.data.createdAt == request.time
+          && (
+            !('watchDurationMs' in request.resource.data)
+            || (
+              request.resource.data.watchDurationMs is number
+              && request.resource.data.watchDurationMs >= 0
+              && request.resource.data.watchDurationMs <= 3600000
+            )
+          )
+          && (
+            !('completionPercent' in request.resource.data)
+            || (
+              request.resource.data.completionPercent is number
+              && request.resource.data.completionPercent >= 0
+              && request.resource.data.completionPercent <= 100
+            )
+          );
+
+        allow update, delete: if false;
+      }
+    }
+
+    // NOTIFICATIONS
+    match /notifications/{notificationId} {
+      allow read: if signedIn()
+        && resource.data.recipientUid == request.auth.uid;
+
+      allow create: if signedIn()
+        && request.resource.data.senderUid == request.auth.uid
+        && request.resource.data.recipientUid is string
+        && request.resource.data.recipientUid != request.auth.uid
+        && request.resource.data.type in [
+          'like', 'follow', 'unfollow', 'reply', 'comment', 'post', 'dm'
+        ]
+        && request.resource.data.text is string
+        && request.resource.data.read == false;
+
+      allow update: if signedIn()
+        && resource.data.recipientUid == request.auth.uid
+        && request.resource.data.recipientUid == resource.data.recipientUid
+        && request.resource.data.senderUid == resource.data.senderUid
+        && request.resource.data.type == resource.data.type
+        && request.resource.data.text == resource.data.text
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+        && request.resource.data.read is bool;
+
+      allow delete: if false;
+    }
+
+    // POSTS
+    match /posts/{postId} {
+      allow read, write: if signedIn();
+
+      match /replies/{replyId} {
+        allow read, write: if signedIn();
+      }
+    }
+
+    // DIRECT MESSAGE THREADS
+    match /dmThreads/{threadId} {
+      allow read: if signedIn()
+        && request.auth.uid in resource.data.participants;
+
+      allow create: if signedIn()
+        && request.auth.uid in request.resource.data.participants;
+
+      allow update: if signedIn()
+        && request.auth.uid in resource.data.participants;
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if signedIn()
+          && request.auth.uid in get(
+            /databases/$(database)/documents/dmThreads/$(threadId)
+          ).data.participants;
+
+        allow create: if signedIn()
+          && request.auth.uid == request.resource.data.senderUid
+          && request.auth.uid in get(
+            /databases/$(database)/documents/dmThreads/$(threadId)
+          ).data.participants;
+
+        allow update, delete: if false;
+      }
+    }
+
+    // AUDIO / VIDEO CALLS
+    match /calls/{callId} {
+      allow create: if signedIn()
+        && request.auth.uid == request.resource.data.callerUid;
+
+      allow read: if signedIn()
+        && (
+          request.auth.uid == resource.data.callerUid
+          || request.auth.uid == resource.data.calleeUid
+        );
+
+      allow update: if signedIn()
+        && (
+          request.auth.uid == resource.data.callerUid
+          || request.auth.uid == resource.data.calleeUid
+        );
+
+      allow delete: if false;
+
+      match /callerCandidates/{candidateId} {
+        allow create: if signedIn()
+          && request.auth.uid == get(
+            /databases/$(database)/documents/calls/$(callId)
+          ).data.callerUid;
+
+        allow read: if signedIn()
+          && (
+            request.auth.uid == get(
+              /databases/$(database)/documents/calls/$(callId)
+            ).data.callerUid
+            || request.auth.uid == get(
+              /databases/$(database)/documents/calls/$(callId)
+            ).data.calleeUid
+          );
+
+        allow update, delete: if false;
+      }
+
+      match /calleeCandidates/{candidateId} {
+        allow create: if signedIn()
+          && request.auth.uid == get(
+            /databases/$(database)/documents/calls/$(callId)
+          ).data.calleeUid;
+
+        allow read: if signedIn()
+          && (
+            request.auth.uid == get(
+              /databases/$(database)/documents/calls/$(callId)
+            ).data.callerUid
+            || request.auth.uid == get(
+              /databases/$(database)/documents/calls/$(callId)
+            ).data.calleeUid
+          );
+
+        allow update, delete: if false;
+      }
+    }
+
+    // SUPPORT TICKETS: all writes go through authenticated Netlify Functions.
+    // Customers can read only tickets addressed to their Firebase UID.
+    match /supportTickets/{ticketId} {
+      allow read: if signedIn()
+        && resource.data.requesterUid == request.auth.uid;
+      allow create, update, delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if signedIn()
+          && get(
+            /databases/$(database)/documents/supportTickets/$(ticketId)
+          ).data.requesterUid == request.auth.uid
+          && resource.data.visibility == 'public';
+
+        allow create, update, delete: if false;
+      }
+    }
+
+    // Staff records, counters, audit logs, and channel events are server-only.
+    match /supportStaff/{staffUid} {
+      allow read, write: if false;
+    }
+
+    match /supportCounters/{counterId} {
+      allow read, write: if false;
+    }
+
+    match /supportAuditLogs/{logId} {
+      allow read, write: if false;
+    }
+
+    match /supportChannelEvents/{eventId} {
+      allow read, write: if false;
+    }
+
+    // Help articles may be read by signed-in customers; management is server-only.
+    match /supportKnowledgeBase/{articleId} {
+      allow read: if signedIn()
+        && resource.data.published == true;
+      allow write: if false;
+    }
+
+    match /supportSettings/{settingId} {
+      allow read, write: if false;
+    }
+  }
+}
