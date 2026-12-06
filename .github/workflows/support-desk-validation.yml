@@ -1,0 +1,30 @@
+name: Support Desk Web Validation
+
+on:
+  push:
+    branches:
+      - feat/native-support-desk
+  pull_request:
+    branches:
+      - feat/native-support-desk
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript validation
+        run: bun run lint
+
+      - name: Build web app
+        run: bun run build:web
