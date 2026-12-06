@@ -27,6 +27,7 @@ import { BookmarksPage } from '@/pages/BookmarksPage';
 import { ProfilePage } from '@/pages/ProfilePage';
 import { SettingsPage } from '@/pages/SettingsPage';
 import { SupportPage } from '@/pages/SupportPage';
+import { SupportDeskPage } from '@/pages/SupportDeskPage';
 
 interface PushTapPayload {
   type?: string;
@@ -194,6 +195,7 @@ const AppRoutes: React.FC = () => {
             <Route path="/profile/:uid" element={<ProfilePage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/support" element={<SupportPage />} />
+            <Route path="/support/desk" element={<SupportDeskPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
