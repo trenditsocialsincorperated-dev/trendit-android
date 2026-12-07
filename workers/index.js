@@ -550,7 +550,7 @@ async function generateAndStoreAiSupportReply(env, accessToken, ticketId, ticket
   const ticketPath = supportTicketPath(ticketId);
   const messages = await listFirestoreRestDocuments(env, accessToken, ticketPath + "/messages", 100);
   messages.sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
-  const conversation = messages.slice(-30).map((message) =>
+  const conversation = messages.filter((message) => message.visibility !== "internal").slice(-30).map((message) =>
     (message.senderRole === "customer" ? "Customer" :
      message.senderRole === "admin" ? "Support administrator" :
      message.senderRole === "assistant" ? "Trendit AI assistant" : "Support") +
@@ -795,7 +795,7 @@ async function supportAdminApi(request, env, url) {
       }
       const messages = await listFirestoreRestDocuments(env, auth.accessToken, ticketPath + "/messages", 100);
       messages.sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
-      const conversation = messages.slice(-30).map((message) =>
+      const conversation = messages.filter((message) => message.visibility !== "internal").slice(-30).map((message) =>
         (message.senderRole === "customer" ? "Customer" :
          message.senderRole === "admin" ? "Support administrator" :
          message.senderRole === "assistant" ? "Trendit AI assistant" : "Support") +
