@@ -332,7 +332,22 @@ async function handleSocialPush(request, env) {
             notification: { icon: "/icon-192.png", badge: "/icon-192.png" },
             fcmOptions: { link: "/" },
           },
-        } : { android: { priority: "high" } }),
+        } : {
+          android: {
+            priority: "high",
+            // Android displays ordinary social pushes itself in background.
+            // Calls remain data-only for IncomingCallService.
+            ...(type !== "call" ? {
+              notification: {
+                title: data.title,
+                body: safeText,
+                channelId: "trendit_general_v2",
+                priority: "high",
+                sound: "default",
+              },
+            } : {}),
+          },
+        }),
       };
       try {
         const messageId = await sendFcm(env, accessToken, token, message);
