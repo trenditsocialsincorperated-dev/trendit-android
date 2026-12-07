@@ -10,9 +10,18 @@ import {
   serverTimestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
+import { Capacitor } from '@capacitor/core';
 import { auth, db } from './firebase';
 import type { AppNotification, NotificationType, UserProfile } from '@/types';
 import { toMillisSafe } from '@/utils/formatters';
+
+const CLOUDFLARE_API_BASE_URL = 'https://trendit-android.trenditsocialsincorperated.workers.dev';
+
+function backendApiUrl(path: string): string {
+  return Capacitor.isNativePlatform()
+    ? `${CLOUDFLARE_API_BASE_URL}${path}`
+    : path;
+}
 
 export interface CreateNotificationParams {
   recipientUid: string;
@@ -58,7 +67,7 @@ export async function sendSocialNotification({
     }
 
     const idToken = await signedInUser.getIdToken();
-    const response = await fetch('/.netlify/functions/social-push', {
+    const response = await fetch(backendApiUrl('/api/social-push'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -155,7 +164,7 @@ export async function sendCallStatusPush(
   if (!signedInUser) return;
   try {
     const idToken = await signedInUser.getIdToken();
-    await fetch('/.netlify/functions/social-push', {
+    await fetch(backendApiUrl('/api/social-push'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
       body: JSON.stringify({ recipientUid, type: 'call', text: 'Call status update', callId, callAction }),
