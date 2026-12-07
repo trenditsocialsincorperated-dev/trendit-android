@@ -11,7 +11,7 @@ import { getAgoraNumericUid } from '@/utils/formatters';
 AgoraRTC.setLogLevel(3); // Only warnings & errors
 
 export const TRENDIT_AGORA_APP_ID =
-  import.meta.env.VITE_AGORA_APP_ID || '02fde73deba244599248162cca0c8baf';
+  import.meta.env.VITE_AGORA_APP_ID || '071250a7f6b049ac8548d9a9eb4deb32';
 
 const CLOUDFLARE_AGORA_TOKEN_URL =
   'https://trendit-android.trenditsocialsincorperated.workers.dev/api/agora-token';
