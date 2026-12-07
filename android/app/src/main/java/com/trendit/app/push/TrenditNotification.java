@@ -14,14 +14,14 @@ import java.util.Map;
 import org.json.JSONObject;
 
 final class TrenditNotification {
-    static final String CHANNEL = "trendit_general";
+    static final String CHANNEL = "trendit_general_v2";
     private static final String EXTRA_NOTIFICATION_DATA = "trendit_notification_data";
     private static final String ACTION_OPEN_NOTIFICATION = "com.trendit.app.OPEN_NOTIFICATION";
 
     private TrenditNotification() {}
 
     static void show(Context context, Map<String, String> data) {
-        createChannel(context);
+        ensureChannel(context);
 
         String title = data.get("title");
         String body = data.get("body");
@@ -48,12 +48,12 @@ final class TrenditNotification {
         );
 
         NotificationCompat.Builder notification = new NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title == null || title.isEmpty() ? "Trendit" : title)
             .setContentText(body == null || body.isEmpty() ? "You have a new notification" : body)
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_SOCIAL);
 
         try {
@@ -63,7 +63,7 @@ final class TrenditNotification {
         }
     }
 
-    private static void createChannel(Context context) {
+    public static void ensureChannel(Context context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
 
         NotificationManager manager =
@@ -73,7 +73,7 @@ final class TrenditNotification {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL,
                 "Trendit notifications",
-                NotificationManager.IMPORTANCE_DEFAULT
+                NotificationManager.IMPORTANCE_HIGH
             );
             channel.setDescription("Likes, replies, follows, messages and new posts");
             manager.createNotificationChannel(channel);
