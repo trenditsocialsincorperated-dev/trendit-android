@@ -22,7 +22,7 @@ const { RtcTokenBuilder, RtcRole } = agoraTokenPkg;
 const app = express();
 const PORT = 3000;
 
-const AGORA_APP_ID = process.env.AGORA_APP_ID || '02fde73deba244599248162cca0c8baf';
+const AGORA_APP_ID = process.env.AGORA_APP_ID || '071250a7f6b049ac8548d9a9eb4deb32';
 const AGORA_APP_CERTIFICATE = process.env.AGORA_APP_CERTIFICATE || '';
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'trend-it-c7ea4';
 const TOKEN_EXPIRATION_SECONDS = 3600;
