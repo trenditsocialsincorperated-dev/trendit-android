@@ -8,6 +8,8 @@ import type { UserProfile } from '@/types';
 
 interface AuthContextValue {
   firebaseUser: User | null;
+  isSupportAdmin: boolean;
+  supportStaffLoading: boolean;
   userProfile: UserProfile | null;
   loading: boolean;
   followingIds: string[];
@@ -20,6 +22,8 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue>({
   firebaseUser: null,
+  isSupportAdmin: false,
+  supportStaffLoading: true,
   userProfile: null,
   loading: true,
   followingIds: [],
@@ -43,6 +47,8 @@ function readLocalBookmarks(): string[] {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [isSupportAdmin, setIsSupportAdmin] = useState(false);
+  const [supportStaffLoading, setSupportStaffLoading] = useState(true);
   const [loading, setLoading] = useState(true);
   const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>(readLocalBookmarks);
@@ -53,6 +59,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     let unsubProfile: (() => void) | null = null;
     let unsubFollowing: (() => void) | null = null;
+    let unsubSupportStaff: (() => void) | null = null;
 
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       if (unsubProfile) {
@@ -63,11 +70,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         unsubFollowing();
         unsubFollowing = null;
       }
+      if (unsubSupportStaff) {
+        unsubSupportStaff();
+        unsubSupportStaff = null;
+      }
 
       setFirebaseUser(user);
+      setIsSupportAdmin(false);
+      setSupportStaffLoading(Boolean(user));
 
       if (!user) {
         setUserProfile(null);
+        setIsSupportAdmin(false);
+        setSupportStaffLoading(false);
         setFollowingIds([]);
         setLoading(false);
         return;
@@ -101,6 +116,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       );
 
+      unsubSupportStaff = onSnapshot(
+        doc(db, 'supportStaff', user.uid),
+        (snap) => {
+          const staff = snap.exists() ? snap.data() : null;
+          setIsSupportAdmin(Boolean(staff && staff.active === true && staff.role === 'admin'));
+          setSupportStaffLoading(false);
+        },
+        (error) => {
+          console.warn('Support staff authorization lookup failed:', error);
+          setIsSupportAdmin(false);
+          setSupportStaffLoading(false);
+        }
+      );
+
       unsubFollowing = subscribeToFollowingIds(user.uid, (ids) => {
         setFollowingIds(ids);
       });
@@ -110,6 +139,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubAuth();
       if (unsubProfile) unsubProfile();
       if (unsubFollowing) unsubFollowing();
+      if (unsubSupportStaff) unsubSupportStaff();
     };
   }, []);
 
@@ -144,6 +174,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider
       value={{
         firebaseUser,
+        isSupportAdmin,
+        supportStaffLoading,
         userProfile,
         loading,
         followingIds,
