@@ -341,8 +341,8 @@ async function handleSocialPush(request, env) {
               notification: {
                 title: data.title,
                 body: safeText,
-                channelId: "trendit_general_v2",
-                priority: "high",
+                channel_id: "trendit_general_v2",
+                notification_priority: "PRIORITY_HIGH",
                 sound: "default",
               },
             } : {}),
@@ -358,7 +358,12 @@ async function handleSocialPush(request, env) {
           return { platform, sent: false, reason: "stale-token-removed" };
         }
         console.error("FCM delivery failed:", platform, error.code || error.message);
-        return { platform, sent: false, reason: "send-failed" };
+        return {
+          platform,
+          sent: false,
+          reason: "send-failed",
+          errorCode: String(error.code || "FCM_ERROR").slice(0, 80),
+        };
       }
     }));
     return json({ sent: results.some((item) => item.sent), results });
