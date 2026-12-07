@@ -1,6 +1,4 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Capacitor } from '@capacitor/core';
-import AgoraRTC from 'agora-rtc-sdk-ng';
 import {
   Bell,
   Camera,
@@ -14,7 +12,6 @@ import {
   Pencil,
   Sun,
   UserCheck,
-  ShieldCheck,
   HardDriveDownload,
   RefreshCw,
   FolderOpen,
@@ -67,8 +64,6 @@ export const SettingsPage: React.FC = () => {
   const [pushBusy, setPushBusy] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
   const [mediaVerified, setMediaVerified] = useState<boolean | null>(null);
-  const [agoraTestBusy, setAgoraTestBusy] = useState(false);
-  const [agoraTestResult, setAgoraTestResult] = useState<string | null>(null);
   const [pushDiag, setPushDiag] = useState<PushDiagnosticState | null>(null);
   const [savingPrefKey, setSavingPrefKey] = useState<string | null>(null);
   const [backupStatus, setBackupStatus] = useState<TrenditBackupStatus | null>(null);
@@ -494,79 +489,6 @@ export const SettingsPage: React.FC = () => {
       showToast('Could not remove device push token.', 'error');
     } finally {
       setPushBusy(false);
-    }
-  };
-
-  const runAgoraTokenTest = async () => {
-    if (agoraTestBusy) return;
-
-    setAgoraTestBusy(true);
-    setAgoraTestResult(null);
-
-    const channelName = `trendit_diagnostic_${Date.now()}`;
-    const uid = 123456789;
-    const endpoint = Capacitor.isNativePlatform()
-      ? 'https://trendit-android.trenditsocialsincorperated.workers.dev/api/agora-token'
-      : '/api/agora-token';
-
-    try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        cache: 'no-store',
-        body: JSON.stringify({ channelName, uid }),
-      });
-
-      const data = await response.json().catch(() => null);
-
-      if (!response.ok) {
-        throw new Error(
-          typeof data?.error === 'string'
-            ? data.error
-            : `Token endpoint returned HTTP ${response.status}.`
-        );
-      }
-
-      if (
-        !data ||
-        typeof data.token !== 'string' ||
-        !data.token ||
-        typeof data.appId !== 'string' ||
-        !data.appId ||
-        data.certificateConfigured !== true ||
-        Number(data.uid) !== uid ||
-        data.channel !== channelName
-      ) {
-        throw new Error(
-          'The endpoint responded, but its token details are incomplete or do not match the test request.'
-        );
-      }
-
-      const client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
-      try {
-        await client.join(data.appId, channelName, data.token, uid);
-        await client.leave();
-        setAgoraTestResult(
-          `PASS — HTTP ${response.status}. Token generated and Agora accepted it: successfully joined and left a temporary test channel. App ID, channel and UID matched. No camera or microphone was started.`
-        );
-      } catch (joinError: any) {
-        try {
-          if (client.connectionState === 'CONNECTED' || client.connectionState === 'CONNECTING') {
-            await client.leave();
-          }
-        } catch {
-          // Ignore cleanup errors; preserve the original Agora join failure.
-        }
-        throw new Error(
-          `Token was generated, but Agora rejected the channel join: ${joinError?.message || 'Unknown Agora join error'}`
-        );
-      }
-    } catch (error: any) {
-      setAgoraTestResult(
-        `FAIL — ${error?.message || 'Could not reach the Agora token endpoint.'}`
-      );
-    } finally {
-      setAgoraTestBusy(false);
     }
   };
 
@@ -1267,46 +1189,6 @@ export const SettingsPage: React.FC = () => {
               : 'Check Camera & Mic'}
           </span>
         </button>
-      </section>
-
-      {/* Agora token endpoint diagnostic */}
-      <section className="rounded-3xl bg-white dark:bg-[#11141D] border border-slate-200/85 dark:border-slate-800/85 p-5 shadow-xs space-y-3">
-        <div>
-          <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-violet-500" />
-            <span>Agora Connection Test</span>
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Test token generation and whether Agora accepts the token by joining and leaving a temporary channel. No camera or microphone is started.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          disabled={agoraTestBusy}
-          onClick={runAgoraTokenTest}
-          className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-60 text-sm font-semibold text-white flex items-center justify-center gap-2 transition-colors"
-        >
-          {agoraTestBusy ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <RefreshCw className="w-4 h-4" />
-          )}
-          <span>{agoraTestBusy ? 'Testing Agora...' : 'Test Agora Connection'}</span>
-        </button>
-
-        {agoraTestResult && (
-          <div
-            role="status"
-            className={`rounded-xl border p-3 text-xs leading-relaxed break-words ${
-              agoraTestResult.startsWith('PASS')
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-            }`}
-          >
-            {agoraTestResult}
-          </div>
-        )}
       </section>
 
       {/* App Install, Live Support & Sign Out */}
