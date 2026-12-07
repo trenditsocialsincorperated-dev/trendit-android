@@ -546,12 +546,7 @@ async function supportAdminApi(request, env, url) {
       let body;
       try { body = await request.json(); } catch { return json({ error: "Invalid JSON body." }, 400); }
       if (typeof body.aiEnabled !== "boolean") return json({ error: "aiEnabled must be a boolean." }, 400);
-      const current = await getFirestoreRestDocument(env, auth.accessToken, settingsPath);
-      if (current) await patchFirestoreRestDocument(env, auth.accessToken, settingsPath, {
-        aiEnabled: body.aiEnabled, updatedAt: { __timestamp: new Date().toISOString() },
-        updatedBy: auth.uid,
-      });
-      else await createFirestoreRestDocument(env, auth.accessToken, "supportSettings", {
+      await patchFirestoreRestDocument(env, auth.accessToken, settingsPath, {
         aiEnabled: body.aiEnabled, updatedAt: { __timestamp: new Date().toISOString() },
         updatedBy: auth.uid,
       });
