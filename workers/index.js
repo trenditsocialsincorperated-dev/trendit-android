@@ -699,6 +699,9 @@ async function supportAdminApi(request, env, url) {
 
   const path = url.pathname.replace(/\/+$/, "");
   const settingsPath = "supportSettings/global";
+  if (path === "/api/support/admin-check" && request.method === "GET") {
+    return json({ isAdmin: true, staff: { role: auth.staff.role, displayName: auth.staff.displayName || "Trendit Administrator" } });
+  }
   try {
     if (path === "/api/support/settings" && request.method === "GET") {
       const settings = await getFirestoreRestDocument(env, auth.accessToken, settingsPath);
