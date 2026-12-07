@@ -5,13 +5,20 @@ import { app, db } from './firebase';
 import type { PushDiagnosticState, UserProfile } from '@/types';
 
 const VAPID_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY || '';
+const CLOUDFLARE_API_BASE_URL = 'https://trendit-android.trenditsocialsincorperated.workers.dev';
+
+function backendApiUrl(path: string): string {
+  return Capacitor.isNativePlatform()
+    ? `${CLOUDFLARE_API_BASE_URL}${path}`
+    : path;
+}
 
 export async function fetchBackendCapabilities(): Promise<{
   fcmAdminConfigured: boolean | null;
   agoraCertificateConfigured: boolean | null;
 }> {
   try {
-    const res = await fetch('/api/backend-status');
+    const res = await fetch(backendApiUrl('/api/backend-status'));
     if (!res.ok) return { fcmAdminConfigured: null, agoraCertificateConfigured: null };
     const data = await res.json();
     return {
@@ -63,7 +70,7 @@ export async function getPushDiagnostics(
 
   if (backend.fcmAdminConfigured === false) {
     missingComponents.push(
-      'FIREBASE_SERVICE_ACCOUNT_JSON is not configured on the backend / Netlify environment (required by social-push function to dispatch FCM HTTP v1 pushes).'
+      'FIREBASE_SERVICE_ACCOUNT_JSON is not configured on the Cloudflare Worker environment (required by Cloudflare social-push endpoint to dispatch FCM HTTP v1 pushes).'
     );
   }
 
