@@ -240,7 +240,7 @@ async function sendFcm(env, accessToken, token, message) {
 
 async function handleAgoraToken(request, env) {
   if (request.method !== "POST") return json({ error: "Method not allowed. Use POST." }, 405);
-  const appId = env.AGORA_APP_ID || "02fde73deba244599248162cca0c8baf";
+  const appId = env.AGORA_APP_ID || "071250a7f6b049ac8548d9a9eb4deb32";
   const certificate = env.AGORA_APP_CERTIFICATE || "";
   if (!certificate) return json({ error: "Agora App Certificate is not configured on Cloudflare." }, 503);
   let body;
@@ -378,7 +378,7 @@ export default {
       return json({
         projectId: env.FIREBASE_PROJECT_ID || "trend-it-c7ea4",
         fcmAdminConfigured: firebaseConfigured,
-        agoraAppIdConfigured: Boolean(env.AGORA_APP_ID || "02fde73deba244599248162cca0c8baf"),
+        agoraAppIdConfigured: Boolean(env.AGORA_APP_ID || "071250a7f6b049ac8548d9a9eb4deb32"),
         agoraCertificateConfigured: Boolean(env.AGORA_APP_CERTIFICATE),
       });
     }
