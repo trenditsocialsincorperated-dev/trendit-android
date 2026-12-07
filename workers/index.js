@@ -366,7 +366,16 @@ export default {
     const url = new URL(request.url);
     if (request.method === "OPTIONS" &&
         (url.pathname.startsWith("/api/") || url.pathname.startsWith("/.netlify/functions/"))) {
-      return json({}, 204);
+      // CORS preflight responses must not include a body when using HTTP 204.
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization",
+          "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+          "Access-Control-Max-Age": "86400",
+        },
+      });
     }
 
     const path = url.pathname;
