@@ -105,38 +105,57 @@ async function getGoogleAccessToken(env) {
   return data.access_token;
 }
 
-function readDerLength(bytes, state) {
-  let n = bytes[state.i++];
-  if (n & 0x80) {
-    const count = n & 0x7f;
-    n = 0;
-    for (let i = 0; i < count; i++) n = (n << 8) | bytes[state.i++];
+function readDerElement(bytes, offset, limit = bytes.length) {
+  if (offset >= limit) throw new Error("Invalid Firebase certificate.");
+  const start = offset;
+  const tag = bytes[offset++];
+  if (offset >= limit) throw new Error("Invalid Firebase certificate.");
+  let length = bytes[offset++];
+  if (length & 0x80) {
+    const count = length & 0x7f;
+    if (count === 0 || count > 4 || offset + count > limit) {
+      throw new Error("Invalid Firebase certificate.");
+    }
+    length = 0;
+    for (let i = 0; i < count; i++) {
+      length = length * 256 + bytes[offset++];
+    }
   }
-  return n;
+  const contentStart = offset;
+  const end = contentStart + length;
+  if (end > limit || end < contentStart) {
+    throw new Error("Invalid Firebase certificate.");
+  }
+  return { tag, start, contentStart, end };
 }
 
 function extractCertificatePublicKey(certBytes) {
-  const state = { i: 0 };
-  if (certBytes[state.i++] !== 0x30) throw new Error("Invalid Firebase certificate.");
-  const certLength = readDerLength(certBytes, state);
-  const certEnd = state.i + certLength;
-  if (certBytes[state.i++] !== 0x30) throw new Error("Invalid Firebase certificate.");
-  const tbsLength = readDerLength(certBytes, state);
-  const tbsEnd = state.i + tbsLength;
-  if (certBytes[state.i] === 0xa0) {
-    state.i++;
-    state.i += readDerLength(certBytes, state);
+  const certificate = readDerElement(certBytes, 0);
+  if (certificate.tag !== 0x30 || certificate.end !== certBytes.length) {
+    throw new Error("Invalid Firebase certificate.");
   }
+
+  const tbs = readDerElement(certBytes, certificate.contentStart, certificate.end);
+  if (tbs.tag !== 0x30) throw new Error("Invalid Firebase certificate.");
+
+  let offset = tbs.contentStart;
+  let field = readDerElement(certBytes, offset, tbs.end);
+
+  // TBSCertificate.version is optional and uses the context-specific [0] tag.
+  if (field.tag === 0xa0) {
+    offset = field.end;
+  }
+
+  // Skip serialNumber, signature, issuer, validity, and subject.
   for (let i = 0; i < 5; i++) {
-    state.i++;
-    state.i += readDerLength(certBytes, state);
+    field = readDerElement(certBytes, offset, tbs.end);
+    offset = field.end;
   }
-  const spkiStart = state.i;
-  if (certBytes[state.i++] !== 0x30) throw new Error("Invalid Firebase public key.");
-  const spkiLength = readDerLength(certBytes, state);
-  const spkiEnd = state.i + spkiLength;
-  if (spkiEnd > tbsEnd || spkiEnd > certEnd) throw new Error("Invalid Firebase public key.");
-  return certBytes.slice(spkiStart, spkiEnd);
+
+  // SubjectPublicKeyInfo is the next complete DER SEQUENCE.
+  const spki = readDerElement(certBytes, offset, tbs.end);
+  if (spki.tag !== 0x30) throw new Error("Invalid Firebase public key.");
+  return certBytes.slice(spki.start, spki.end);
 }
 
 async function verifyFirebaseIdToken(token, projectId) {
