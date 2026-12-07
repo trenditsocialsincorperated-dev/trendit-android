@@ -1,4 +1,5 @@
 import React from 'react';
+import { Capacitor } from '@capacitor/core';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Home,
@@ -9,6 +10,7 @@ import {
   Bookmark,
   User,
   Settings,
+  ShieldCheck,
   Plus,
   Sun,
   Moon,
@@ -29,7 +31,7 @@ export const AppShell: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const isOnline = useOnlineStatus();
-  const { userProfile } = useAuth();
+  const { userProfile, isSupportAdmin } = useAuth();
   const { isDark, toggleTheme } = useTheme();
   const {
     unreadNotificationsCount,
@@ -54,6 +56,9 @@ export const AppShell: React.FC = () => {
       badge: unreadNotificationsCount,
     },
     { to: '/bookmarks', label: 'Bookmarks', icon: Bookmark },
+    ...(!Capacitor.isNativePlatform() && isSupportAdmin
+      ? [{ to: '/admin', label: 'Admin Center', icon: ShieldCheck }]
+      : []),
     { to: '/profile', label: 'Profile', icon: User },
     { to: '/settings', label: 'Settings', icon: Settings },
   ];
