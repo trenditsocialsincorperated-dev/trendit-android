@@ -81,10 +81,29 @@ public class NativePushPlugin extends Plugin {
         if (intent == null) return;
 
         String payloadJson = intent.getStringExtra(EXTRA_NOTIFICATION_DATA);
-        if (payloadJson == null || payloadJson.trim().isEmpty()) return;
-
         try {
-            JSObject payload = new JSObject(payloadJson);
+            JSObject payload;
+            if (payloadJson != null && !payloadJson.trim().isEmpty()) {
+                payload = new JSObject(payloadJson);
+            } else {
+                // FCM-managed background notifications attach their data fields
+                // directly to the launch Intent rather than our custom extra.
+                payload = new JSObject();
+                String[] keys = {
+                    "type", "recipientUid", "senderUid", "senderName",
+                    "postId", "callId", "callAction", "title", "body", "platform"
+                };
+                boolean hasType = false;
+                for (String key : keys) {
+                    if (intent.hasExtra(key)) {
+                        Object value = intent.getExtras() == null ? null : intent.getExtras().get(key);
+                        if (value != null) payload.put(key, String.valueOf(value));
+                        if ("type".equals(key) && value != null) hasType = true;
+                        intent.removeExtra(key);
+                    }
+                }
+                if (!hasType) return;
+            }
             notifyListeners("notificationAction", payload, true);
         } catch (org.json.JSONException error) {
             android.util.Log.e("TrenditNativePush", "Invalid notification tap payload", error);
