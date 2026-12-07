@@ -7,7 +7,7 @@ This branch serves the Vite website from Cloudflare Workers Static Assets and ro
 - `GET /api/backend-status` and `GET /.netlify/functions/backend-status`
 - `POST /api/agora-token` and `POST /.netlify/functions/agora-token`
 - `POST /api/social-push` and `POST /.netlify/functions/social-push`
-- `GET /api/support/tickets` and `GET /api/support/tickets/:id/messages` (active support admins only)
+- `GET /api/support/admin-check`, `GET /api/support/tickets`, and `GET /api/support/tickets/:id/messages` (active support admins only)
 - `POST /api/support/tickets/:id/reply`, `POST /api/support/tickets/:id/ai-reply`, and `PATCH /api/support/tickets/:id/control` (active support admins only)
 - `GET/PATCH /api/support/settings` (active support admins only)
 - `GET/POST /api/support/customer/tickets` and `GET/POST /api/support/customer/tickets/:id/messages` (authenticated ticket owners only)
@@ -36,12 +36,13 @@ After adding `GEMINI_API_KEY`, deploy a new Worker version. The customer Help Ce
 
 ## Deployment and verification
 
-The Worker can deploy before the two secrets are configured, but the backend endpoints will report their missing configuration and return a configuration error rather than silently issuing insecure tokens or pretending pushes were sent.
+The Worker can deploy before its secrets are configured, but the backend endpoints will report missing configuration and return an error rather than silently issuing insecure tokens or pretending pushes were sent.
 
 After adding the secrets, deploy a new Worker version. Then open `/api/backend-status` on the deployed website. Expected values:
 
 - `fcmAdminConfigured: true`
 - `agoraCertificateConfigured: true`
+- `geminiSupportConfigured: true`
 
 Then test a real signed-in browser call and a push notification between two test accounts. Never test by exposing service-account JSON in a client-side `VITE_*` variable.
 
