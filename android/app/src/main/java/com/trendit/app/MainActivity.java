@@ -11,6 +11,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(NativePushPlugin.class);
         registerPlugin(TrenditStoragePlugin.class);
         super.onCreate(savedInstanceState);
+        // Create the social notification channel before FCM displays background pushes.
+        com.trendit.app.push.TrenditNotification.ensureChannel(getApplicationContext());
         try {
             BackupEngine.initialize(getApplicationContext());
             BackupEngine.scheduleFromPreferences(getApplicationContext());
