@@ -3,6 +3,13 @@
   "name": "trendit-android",
   "main": "./workers/index.js",
   "compatibility_date": "2026-12-06",
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    }
+  },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
