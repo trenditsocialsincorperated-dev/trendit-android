@@ -26,6 +26,7 @@ import { NotificationsPage } from '@/pages/NotificationsPage';
 import { BookmarksPage } from '@/pages/BookmarksPage';
 import { ProfilePage } from '@/pages/ProfilePage';
 import { SettingsPage } from '@/pages/SettingsPage';
+import { AdminCenterPage } from '@/pages/AdminCenterPage';
 
 interface PushTapPayload {
   type?: string;
@@ -59,7 +60,7 @@ const ScrollToTopOnRouteChange: React.FC = () => {
  * including notification taps that start Trendit from a closed state.
  */
 const AppRoutes: React.FC = () => {
-  const { firebaseUser, loading } = useAuth();
+  const { firebaseUser, loading, isSupportAdmin, supportStaffLoading } = useAuth();
   const navigate = useNavigate();
   const [pendingPushAction, setPendingPushAction] =
     useState<PushTapPayload | null>(null);
@@ -192,6 +193,11 @@ const AppRoutes: React.FC = () => {
             <Route path="/profile" element={<ProfilePage />} />
             <Route path="/profile/:uid" element={<ProfilePage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/admin" element={
+              Capacitor.isNativePlatform() ? <Navigate to="/" replace /> :
+              supportStaffLoading ? <div className="p-8 text-center text-sm text-slate-500">Checking administrator access...</div> :
+              isSupportAdmin ? <AdminCenterPage /> : <Navigate to="/" replace />
+            } />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
