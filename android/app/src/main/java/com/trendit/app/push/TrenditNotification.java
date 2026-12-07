@@ -13,7 +13,7 @@ import com.trendit.app.R;
 import java.util.Map;
 import org.json.JSONObject;
 
-final class TrenditNotification {
+public final class TrenditNotification {
     static final String CHANNEL = "trendit_general_v2";
     private static final String EXTRA_NOTIFICATION_DATA = "trendit_notification_data";
     private static final String ACTION_OPEN_NOTIFICATION = "com.trendit.app.OPEN_NOTIFICATION";
