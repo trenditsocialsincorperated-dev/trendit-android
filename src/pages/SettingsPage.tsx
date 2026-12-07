@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
+import AgoraRTC from 'agora-rtc-sdk-ng';
 import {
   Bell,
   Camera,
@@ -541,9 +542,25 @@ export const SettingsPage: React.FC = () => {
         );
       }
 
-      setAgoraTestResult(
-        `PASS — HTTP ${response.status}. Token generated; App ID, certificate configuration, channel and UID were returned correctly. Token format: ${data.token.slice(0, 3)}… (${data.token.length} characters). This checks token generation, not Agora media authorization.`
-      );
+      const client = AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
+      try {
+        await client.join(data.appId, channelName, data.token, uid);
+        await client.leave();
+        setAgoraTestResult(
+          `PASS — HTTP ${response.status}. Token generated and Agora accepted it: successfully joined and left a temporary test channel. App ID, channel and UID matched. No camera or microphone was started.`
+        );
+      } catch (joinError: any) {
+        try {
+          if (client.connectionState === 'CONNECTED' || client.connectionState === 'CONNECTING') {
+            await client.leave();
+          }
+        } catch {
+          // Ignore cleanup errors; preserve the original Agora join failure.
+        }
+        throw new Error(
+          `Token was generated, but Agora rejected the channel join: ${joinError?.message || 'Unknown Agora join error'}`
+        );
+      }
     } catch (error: any) {
       setAgoraTestResult(
         `FAIL — ${error?.message || 'Could not reach the Agora token endpoint.'}`
@@ -1260,7 +1277,7 @@ export const SettingsPage: React.FC = () => {
             <span>Agora Connection Test</span>
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Test whether Trendit's backend can generate a calling token. This does not start a call or use your camera or microphone.
+            Test token generation and whether Agora accepts the token by joining and leaving a temporary channel. No camera or microphone is started.
           </p>
         </div>
 
@@ -1275,7 +1292,7 @@ export const SettingsPage: React.FC = () => {
           ) : (
             <RefreshCw className="w-4 h-4" />
           )}
-          <span>{agoraTestBusy ? 'Testing Agora...' : 'Test Agora Token'}</span>
+          <span>{agoraTestBusy ? 'Testing Agora...' : 'Test Agora Connection'}</span>
         </button>
 
         {agoraTestResult && (
