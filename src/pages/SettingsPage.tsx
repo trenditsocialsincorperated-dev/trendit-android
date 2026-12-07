@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Bell,
   Camera,
@@ -12,6 +13,7 @@ import {
   Sun,
   UserCheck,
   HardDriveDownload,
+  Headphones,
   RefreshCw,
   FolderOpen,
   Cloud,
@@ -54,6 +56,7 @@ import {
 
 export const SettingsPage: React.FC = () => {
   const { firebaseUser, userProfile, signOut } = useAuth();
+  const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
   const { showToast } = useToast();
 
@@ -1197,9 +1200,14 @@ export const SettingsPage: React.FC = () => {
 
         <PWAInstallButton />
 
-        <div className="rounded-xl border border-violet-500/20 bg-violet-500/5 px-4 py-3 text-sm text-slate-600 dark:text-slate-300">
-          Trendit Support is moving to our built-in support center. Your existing support tickets remain available.
-        </div>
+        <button
+          type="button"
+          onClick={() => navigate('/support')}
+          className="w-full min-h-[48px] px-4 py-3 rounded-xl border border-violet-500/25 bg-violet-500/5 hover:bg-violet-500/10 text-sm font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-2 transition-colors"
+        >
+          <Headphones className="w-4 h-4 text-violet-500" />
+          <span>Trendit Help Center &amp; Support</span>
+        </button>
 
         <button
           type="button"
