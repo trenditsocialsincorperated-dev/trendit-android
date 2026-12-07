@@ -13,8 +13,8 @@ AgoraRTC.setLogLevel(3); // Only warnings & errors
 export const TRENDIT_AGORA_APP_ID =
   import.meta.env.VITE_AGORA_APP_ID || '02fde73deba244599248162cca0c8baf';
 
-const NETLIFY_AGORA_TOKEN_URL =
-  'https://trenditsocilas.netlify.app/.netlify/functions/agora-token';
+const CLOUDFLARE_AGORA_TOKEN_URL =
+  'https://trendit-android.trenditsocialsincorperated.workers.dev/api/agora-token';
 
 export interface AgoraSessionCallbacks {
   onRemoteUsersChanged: (users: IAgoraRTCRemoteUser[]) => void;
@@ -34,12 +34,11 @@ class AgoraCallEngine {
     channel: string,
     uid: number
   ): Promise<{ token: string; appId: string }> {
-    // Capacitor's Android WebView uses its own local origin, not the Netlify
-    // website origin. Use the absolute Netlify function URL on native platforms.
-    // Keep the existing relative routes for the browser website.
+    // Native Capacitor builds need an absolute URL because their WebView origin
+    // is not the hosted website. Both platforms now use the Cloudflare Worker.
     const endpoints = Capacitor.isNativePlatform()
-      ? [NETLIFY_AGORA_TOKEN_URL]
-      : ['/.netlify/functions/agora-token', '/api/agora-token'];
+      ? [CLOUDFLARE_AGORA_TOKEN_URL]
+      : ['/api/agora-token'];
 
     let lastError: Error | null = null;
 
