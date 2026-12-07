@@ -59,7 +59,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     let unsubProfile: (() => void) | null = null;
     let unsubFollowing: (() => void) | null = null;
-    let unsubSupportStaff: (() => void) | null = null;
+    let activeUid = '';
 
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       if (unsubProfile) {
@@ -70,10 +70,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         unsubFollowing();
         unsubFollowing = null;
       }
-      if (unsubSupportStaff) {
-        unsubSupportStaff();
-        unsubSupportStaff = null;
-      }
+      activeUid = user?.uid || '';
 
       setFirebaseUser(user);
       setIsSupportAdmin(false);
@@ -116,19 +113,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       );
 
-      unsubSupportStaff = onSnapshot(
-        doc(db, 'supportStaff', user.uid),
-        (snap) => {
-          const staff = snap.exists() ? snap.data() : null;
-          setIsSupportAdmin(Boolean(staff && staff.active === true && staff.role === 'admin'));
-          setSupportStaffLoading(false);
-        },
-        (error) => {
-          console.warn('Support staff authorization lookup failed:', error);
-          setIsSupportAdmin(false);
-          setSupportStaffLoading(false);
-        }
-      );
+      void user.getIdToken()
+        .then((token) => fetch('/api/support/admin-check', {
+          headers: { Authorization: `Bearer ${token}` },
+        }))
+        .then(async (response) => {
+          if (activeUid !== user.uid) return;
+          if (!response.ok) {
+            setIsSupportAdmin(false);
+            return;
+          }
+          const result = await response.json();
+          if (activeUid === user.uid) setIsSupportAdmin(result?.isAdmin === true);
+        })
+        .catch((error) => {
+          console.warn('Support administrator verification failed:', error);
+          if (activeUid === user.uid) setIsSupportAdmin(false);
+        })
+        .finally(() => {
+          if (activeUid === user.uid) setSupportStaffLoading(false);
+        });
 
       unsubFollowing = subscribeToFollowingIds(user.uid, (ids) => {
         setFollowingIds(ids);
@@ -139,7 +143,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubAuth();
       if (unsubProfile) unsubProfile();
       if (unsubFollowing) unsubFollowing();
-      if (unsubSupportStaff) unsubSupportStaff();
+      activeUid = '';
     };
   }, []);
 
