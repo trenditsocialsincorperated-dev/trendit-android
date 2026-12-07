@@ -2,6 +2,12 @@ name: Refresh Bun lockfile
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feat/cloudflare-web
+    paths:
+      - package.json
+      - .github/workflows/refresh-bun-lockfile.yml
 
 permissions:
   contents: write
