@@ -76,16 +76,32 @@ const AppRoutes: React.FC = () => {
   useEffect(() => {
     const uid = firebaseUser?.uid;
     if (!uid) return;
-    const updateVisibilityPresence = () =>
-      updateOwnPresence(uid, document.visibilityState === 'visible').catch(() => {});
+    const updateVisibilityPresence = () => {
+      const visible = document.visibilityState === 'visible';
+      updateOwnPresence(uid, visible).catch((error) => {
+        console.error('Trendit presence heartbeat failed:', error);
+      });
+    };
+    const markOffline = () => {
+      updateOwnPresence(uid, false).catch((error) => {
+        console.warn('Could not close Trendit presence session cleanly:', error);
+      });
+    };
+
     updateVisibilityPresence();
-    const heartbeat = window.setInterval(updateVisibilityPresence, 30000);
-    const markOffline = () => updateOwnPresence(uid, false).catch(() => {});
+    const heartbeat = window.setInterval(() => {
+      if (document.visibilityState === 'visible') updateVisibilityPresence();
+    }, 30000);
     document.addEventListener('visibilitychange', updateVisibilityPresence);
+    window.addEventListener('pageshow', updateVisibilityPresence);
+    window.addEventListener('focus', updateVisibilityPresence);
     window.addEventListener('pagehide', markOffline);
+
     return () => {
       window.clearInterval(heartbeat);
       document.removeEventListener('visibilitychange', updateVisibilityPresence);
+      window.removeEventListener('pageshow', updateVisibilityPresence);
+      window.removeEventListener('focus', updateVisibilityPresence);
       window.removeEventListener('pagehide', markOffline);
       markOffline();
     };
@@ -143,7 +159,7 @@ const AppRoutes: React.FC = () => {
   // Wait for Firebase authentication before navigating.
   // This preserves notification taps received during app startup or login.
   useEffect(() => {
-    if (loading || !firebaseUser || !pendingPushAction) return;
+    if (loading || !firebaseUser || !userProfile || !pendingPushAction) return;
 
     const type = String(pendingPushAction.type || '').toLowerCase();
     const action = String(pendingPushAction.action || '').toLowerCase();
@@ -154,7 +170,7 @@ const AppRoutes: React.FC = () => {
       setPendingPushAction(null);
       void (async () => {
         try {
-          if (!userProfile || pendingPushAction.recipientUid !== firebaseUser.uid) {
+          if (pendingPushAction.recipientUid !== firebaseUser.uid) {
             throw new Error('This notification action is not valid for the signed-in account.');
           }
 
