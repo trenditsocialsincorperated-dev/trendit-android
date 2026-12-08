@@ -10,6 +10,8 @@ import {
   orderBy,
   onSnapshot,
   serverTimestamp,
+  Timestamp,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './firebase';
@@ -188,7 +190,9 @@ export async function recordCallHistoryItem(params: {
 }
 
 
-/** Live presence records are intentionally minimal; never store private profile data here. */
+/** Live presence uses one expiring lease per browser/WebView session.
+ * This prevents a second signed-in device or tab from marking the user offline.
+ */
 export interface DmPresence {
   online: boolean;
   lastSeen?: FirestoreTimestamp;
@@ -200,24 +204,76 @@ export interface DmTypingState {
   updatedAt?: FirestoreTimestamp;
 }
 
+const PRESENCE_LEASE_MS = 90_000;
+
+function getPresenceSessionId(): string {
+  const key = 'trendit_presence_session_id';
+  try {
+    const existing = window.sessionStorage.getItem(key);
+    if (existing) return existing;
+    const created = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `session_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    window.sessionStorage.setItem(key, created);
+    return created;
+  } catch {
+    return `session_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  }
+}
+
+const presenceSessionId = getPresenceSessionId();
+
 export function subscribeToPresence(uid: string, onUpdate: (presence: DmPresence | null) => void): Unsubscribe {
-  return onSnapshot(doc(db, 'presence', uid), (snapshot) => {
-    onUpdate(snapshot.exists() ? (snapshot.data() as DmPresence) : null);
+  let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+  const sessionsRef = collection(db, 'presence', uid, 'sessions');
+
+  return onSnapshot(sessionsRef, (snapshot) => {
+    if (expiryTimer) clearTimeout(expiryTimer);
+    const now = Date.now();
+    const sessions = snapshot.docs.map((item) => item.data());
+    const live = sessions
+      .filter((session) => session.online === true && toMillisSafe(session.expiresAt) > now)
+      .sort((a, b) => toMillisSafe(b.updatedAt) - toMillisSafe(a.updatedAt));
+
+    if (live.length > 0) {
+      const nextExpiry = Math.min(...live.map((session) => toMillisSafe(session.expiresAt)));
+      expiryTimer = setTimeout(() => onUpdate(null), Math.max(0, nextExpiry - Date.now()) + 100);
+      onUpdate({
+        online: true,
+        lastSeen: live[0].lastSeen,
+        updatedAt: live[0].updatedAt,
+      });
+    } else {
+      onUpdate(null);
+    }
   }, (error) => {
-    console.warn('Presence listener error:', error);
+    if (expiryTimer) clearTimeout(expiryTimer);
+    console.error('Presence listener error:', { uid, code: error.code, message: error.message });
     onUpdate(null);
   });
 }
 
 export async function updateOwnPresence(uid: string, online: boolean): Promise<void> {
   if (!uid) return;
-  await setDoc(doc(db, 'presence', uid), {
-    online,
-    // Firestore rules require a timestamp on creation; while online this is
-    // refreshed with the heartbeat and becomes the final last-seen time offline.
-    lastSeen: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  }, { merge: true });
+  const sessionRef = doc(db, 'presence', uid, 'sessions', presenceSessionId);
+  try {
+    await setDoc(sessionRef, {
+      online,
+      lastSeen: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      expiresAt: online
+        ? Timestamp.fromMillis(Date.now() + PRESENCE_LEASE_MS)
+        : serverTimestamp(),
+    }, { merge: true });
+  } catch (error: any) {
+    console.error('Could not update Trendit presence lease:', {
+      uid,
+      online,
+      code: error?.code,
+      message: error?.message || String(error),
+    });
+    throw error;
+  }
 }
 
 export function subscribeToTypingState(
@@ -304,16 +360,21 @@ export async function sendDirectMessageReply(
     throw new Error('You are not a participant in this conversation.');
   }
 
-  await addDoc(collection(db, 'dmThreads', threadId, 'messages'), {
+  // Commit the reply and thread preview atomically so the notification action
+  // cannot leave a message written while the conversation update remains pending.
+  const messageRef = doc(collection(db, 'dmThreads', threadId, 'messages'));
+  const batch = writeBatch(db);
+  batch.set(messageRef, {
     senderUid: sender.uid,
     recipientUid,
     text: cleanText,
     createdAt: serverTimestamp(),
   });
-  await setDoc(threadRef, {
+  batch.update(threadRef, {
     lastMessage: cleanText,
     updatedAt: serverTimestamp(),
-  }, { merge: true });
+  });
+  await batch.commit();
 
   sendSocialNotification({
     recipientUid,
