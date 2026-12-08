@@ -571,13 +571,13 @@ async function generateAndStoreAiSupportReply(env, accessToken, ticketId, ticket
     "Write the next customer-facing support reply."
   ].join("\n\n");
   const response = await fetch(
-    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(env.GEMINI_API_KEY),
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(env.GEMINI_API_KEY),
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.35, maxOutputTokens: 700 },
+        generationConfig: { maxOutputTokens: 700, thinkingConfig: { thinkingLevel: "LOW" } },
       }),
     }
   );
@@ -820,13 +820,13 @@ async function supportAdminApi(request, env, url) {
         "Write the next customer-facing support reply."
       ].join("\n\n");
       const aiResponse = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(env.GEMINI_API_KEY),
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=" + encodeURIComponent(env.GEMINI_API_KEY),
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             contents: [{ role: "user", parts: [{ text: prompt }] }],
-            generationConfig: { temperature: 0.35, maxOutputTokens: 700 },
+            generationConfig: { maxOutputTokens: 700, thinkingConfig: { thinkingLevel: "LOW" } },
           }),
         }
       );
