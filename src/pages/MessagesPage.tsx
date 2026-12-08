@@ -29,7 +29,6 @@ import {
   subscribeToThreadMessages,
   subscribeToPresence,
   subscribeToTypingState,
-  updateOwnPresence,
   updateTypingState,
   markThreadMessagesDelivered,
   markThreadMessagesRead,
@@ -84,24 +83,6 @@ export const MessagesPage: React.FC = () => {
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const currentUid = userProfile?.uid || '';
-
-  // Presence heartbeat for this signed-in session.
-  useEffect(() => {
-    if (!currentUid) return;
-    updateOwnPresence(currentUid, true).catch((error) => console.warn('Presence update failed:', error));
-    const updateVisibilityPresence = () =>
-      updateOwnPresence(currentUid, document.visibilityState === 'visible').catch(() => {});
-    const heartbeat = window.setInterval(updateVisibilityPresence, 30000);
-    const markOffline = () => updateOwnPresence(currentUid, false).catch(() => {});
-    document.addEventListener('visibilitychange', updateVisibilityPresence);
-    window.addEventListener('pagehide', markOffline);
-    return () => {
-      window.clearInterval(heartbeat);
-      document.removeEventListener('visibilitychange', updateVisibilityPresence);
-      window.removeEventListener('pagehide', markOffline);
-      markOffline();
-    };
-  }, [currentUid]);
 
   // Subscribe to real-time DM inbox threads
   useEffect(() => {
