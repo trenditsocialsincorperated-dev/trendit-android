@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Bell,
   Camera,
@@ -35,7 +36,6 @@ import {
   enableDevicePushNotifications,
   getPushDiagnostics,
 } from '@/services/pushService';
-import { openLiveSupportChat } from '@/services/supportService';
 import { updateUserProfileData } from '@/services/userService';
 import type { PushDiagnosticState, UserPreferences } from '@/types';
 import {
@@ -57,6 +57,7 @@ import {
 
 export const SettingsPage: React.FC = () => {
   const { firebaseUser, userProfile, signOut } = useAuth();
+  const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
   const { showToast } = useToast();
 
@@ -1202,17 +1203,11 @@ export const SettingsPage: React.FC = () => {
 
         <button
           type="button"
-          onClick={() => {
-            openLiveSupportChat();
-            showToast(
-              'Opening Trendit Live Support chat...',
-              'info'
-            );
-          }}
+          onClick={() => navigate('/support')}
           className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#141824] hover:bg-slate-100 dark:hover:bg-slate-800/80 text-sm font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-2 transition-colors"
         >
           <Headphones className="w-4 h-4 text-fuchsia-500" />
-          <span>Help & Live Support</span>
+          <span>Trendit Help Center &amp; Support</span>
         </button>
 
         <button
