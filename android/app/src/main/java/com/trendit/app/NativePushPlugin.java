@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import androidx.core.content.ContextCompat;
+import androidx.core.app.RemoteInput;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -103,6 +104,17 @@ public class NativePushPlugin extends Plugin {
                     }
                 }
                 if (!hasType) return;
+            }
+            String action = intent.getStringExtra("trendit_action");
+            if (action != null && !action.trim().isEmpty()) {
+                payload.put("action", action);
+                if ("reply".equals(action)) {
+                    android.os.Bundle remoteResults = RemoteInput.getResultsFromIntent(intent);
+                    if (remoteResults != null) {
+                        CharSequence reply = remoteResults.getCharSequence("trendit_reply_text");
+                        if (reply != null) payload.put("replyText", reply.toString());
+                    }
+                }
             }
             notifyListeners("notificationAction", payload, true);
         } catch (org.json.JSONException error) {
