@@ -15,7 +15,7 @@ import {
 import { db } from './firebase';
 import { getUserProfile, checkIsFollowing } from './userService';
 import { sendSocialNotification } from './notificationService';
-import type { CallType, DmMessage, DmThreadSummary, MediaType, UserProfile } from '@/types';
+import type { CallType, DmMessage, DmThreadSummary, FirestoreTimestamp, MediaType, UserProfile } from '@/types';
 import { dmThreadId, toMillisSafe } from '@/utils/formatters';
 import { archiveThreadMessages } from '@/services/trenditStorageService';
 
@@ -191,13 +191,13 @@ export async function recordCallHistoryItem(params: {
 /** Live presence records are intentionally minimal; never store private profile data here. */
 export interface DmPresence {
   online: boolean;
-  lastSeen?: unknown;
-  updatedAt?: unknown;
+  lastSeen?: FirestoreTimestamp;
+  updatedAt?: FirestoreTimestamp;
 }
 
 export interface DmTypingState {
   isTyping: boolean;
-  updatedAt?: unknown;
+  updatedAt?: FirestoreTimestamp;
 }
 
 export function subscribeToPresence(uid: string, onUpdate: (presence: DmPresence | null) => void): Unsubscribe {
