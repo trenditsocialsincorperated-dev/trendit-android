@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   setDoc,
   addDoc,
   updateDoc,
@@ -272,4 +273,52 @@ export async function markThreadMessagesRead(
     if (!message.deliveredAt) updates.deliveredAt = serverTimestamp();
     await updateDoc(ref, updates);
   }));
+}
+
+
+/** Replies to an existing conversation from a notification action.
+ * This deliberately skips the new-conversation follow gate, but verifies
+ * that both users already belong to the existing thread.
+ */
+export async function sendDirectMessageReply(
+  sender: UserProfile,
+  recipientUid: string,
+  text: string
+): Promise<void> {
+  const cleanText = text.trim().slice(0, 4000);
+  if (!cleanText || !sender?.uid || !recipientUid || sender.uid === recipientUid) {
+    throw new Error('A valid reply and recipient are required.');
+  }
+
+  const threadId = dmThreadId(sender.uid, recipientUid);
+  const threadRef = doc(db, 'dmThreads', threadId);
+  const threadSnap = await getDoc(threadRef);
+  if (!threadSnap.exists()) {
+    throw new Error('This conversation is no longer available.');
+  }
+
+  const participants = threadSnap.data().participants;
+  if (!Array.isArray(participants) ||
+      !participants.includes(sender.uid) ||
+      !participants.includes(recipientUid)) {
+    throw new Error('You are not a participant in this conversation.');
+  }
+
+  await addDoc(collection(db, 'dmThreads', threadId, 'messages'), {
+    senderUid: sender.uid,
+    recipientUid,
+    text: cleanText,
+    createdAt: serverTimestamp(),
+  });
+  await setDoc(threadRef, {
+    lastMessage: cleanText,
+    updatedAt: serverTimestamp(),
+  }, { merge: true });
+
+  sendSocialNotification({
+    recipientUid,
+    sender,
+    type: 'dm',
+    text: `${sender.displayName} replied: "${cleanText.slice(0, 80)}"`,
+  }).catch(() => {});
 }
