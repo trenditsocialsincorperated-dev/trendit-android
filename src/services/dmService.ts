@@ -212,7 +212,7 @@ export async function updateOwnPresence(uid: string, online: boolean): Promise<v
   if (!uid) return;
   await setDoc(doc(db, 'presence', uid), {
     online,
-    lastSeen: serverTimestamp(),
+    ...(online ? {} : { lastSeen: serverTimestamp() }),
     updatedAt: serverTimestamp(),
   }, { merge: true });
 }
