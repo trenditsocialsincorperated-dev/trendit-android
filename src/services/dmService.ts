@@ -3,6 +3,7 @@ import {
   doc,
   setDoc,
   addDoc,
+  updateDoc,
   query,
   where,
   orderBy,
@@ -83,6 +84,8 @@ export function subscribeToThreadMessages(
           callStatus: d.callStatus,
           durationSec: d.durationSec,
           createdAt: d.createdAt || null,
+          deliveredAt: d.deliveredAt || null,
+          readAt: d.readAt || null,
         });
       });
       // Keep an encrypted on-device snapshot for Trendit's local backup system.
@@ -181,4 +184,90 @@ export async function recordCallHistoryItem(params: {
     durationSec: Math.max(0, Math.round(durationSec || 0)),
     createdAt: serverTimestamp(),
   });
+}
+
+
+/** Live presence records are intentionally minimal; never store private profile data here. */
+export interface DmPresence {
+  online: boolean;
+  lastSeen?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface DmTypingState {
+  isTyping: boolean;
+  updatedAt?: unknown;
+}
+
+export function subscribeToPresence(uid: string, onUpdate: (presence: DmPresence | null) => void): Unsubscribe {
+  return onSnapshot(doc(db, 'presence', uid), (snapshot) => {
+    onUpdate(snapshot.exists() ? (snapshot.data() as DmPresence) : null);
+  }, (error) => {
+    console.warn('Presence listener error:', error);
+    onUpdate(null);
+  });
+}
+
+export async function updateOwnPresence(uid: string, online: boolean): Promise<void> {
+  if (!uid) return;
+  await setDoc(doc(db, 'presence', uid), {
+    online,
+    lastSeen: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }, { merge: true });
+}
+
+export function subscribeToTypingState(
+  threadId: string,
+  peerUid: string,
+  onUpdate: (typing: boolean) => void
+): Unsubscribe {
+  return onSnapshot(doc(db, 'dmThreads', threadId, 'typing', peerUid), (snapshot) => {
+    onUpdate(snapshot.exists() && snapshot.data().isTyping === true);
+  }, (error) => {
+    console.warn('Typing listener error:', error);
+    onUpdate(false);
+  });
+}
+
+export async function updateTypingState(threadId: string, uid: string, isTyping: boolean): Promise<void> {
+  if (!threadId || !uid) return;
+  const ref = doc(db, 'dmThreads', threadId, 'typing', uid);
+  if (isTyping) {
+    await setDoc(ref, { isTyping: true, updatedAt: serverTimestamp() }, { merge: true });
+  } else {
+    await setDoc(ref, { isTyping: false, updatedAt: serverTimestamp() }, { merge: true });
+  }
+}
+
+/** Recipient-only receipt writes. Firestore rules must permit only these two timestamp fields. */
+export async function markThreadMessagesDelivered(
+  threadId: string,
+  messages: DmMessage[],
+  recipientUid: string
+): Promise<void> {
+  const pending = messages.filter((message) =>
+    message.recipientUid === recipientUid && !message.deliveredAt && message.type !== 'call'
+  );
+  await Promise.all(pending.map((message) =>
+    updateDoc(doc(db, 'dmThreads', threadId, 'messages', message.id), {
+      deliveredAt: serverTimestamp(),
+    })
+  ));
+}
+
+export async function markThreadMessagesRead(
+  threadId: string,
+  messages: DmMessage[],
+  recipientUid: string
+): Promise<void> {
+  const unread = messages.filter((message) =>
+    message.recipientUid === recipientUid && !message.readAt && message.type !== 'call'
+  );
+  await Promise.all(unread.map(async (message) => {
+    const ref = doc(db, 'dmThreads', threadId, 'messages', message.id);
+    const updates: Record<string, unknown> = { readAt: serverTimestamp() };
+    if (!message.deliveredAt) updates.deliveredAt = serverTimestamp();
+    await updateDoc(ref, updates);
+  }));
 }
