@@ -90,20 +90,40 @@ service cloud.firestore {
     }
 
     // USER PRESENCE
+    // Presence is stored as per-device/session leases so one device closing
+    // cannot incorrectly mark a user offline while another remains active.
     match /presence/{userId} {
       allow read: if signedIn();
+      allow write: if false;
 
-      allow create, update: if signedIn()
-        && request.auth.uid == userId
-        && request.resource.data.keys().hasOnly([
-          'online', 'lastSeen', 'updatedAt'
-        ])
-        && request.resource.data.online is bool
-        && request.resource.data.lastSeen is timestamp
-        && request.resource.data.updatedAt == request.time;
+      match /sessions/{sessionId} {
+        allow read: if signedIn();
 
-      allow delete: if signedIn()
-        && request.auth.uid == userId;
+        allow create, update: if signedIn()
+          && request.auth.uid == userId
+          && request.resource.data.keys().hasOnly([
+            'online', 'lastSeen', 'updatedAt', 'expiresAt'
+          ])
+          && request.resource.data.online is bool
+          && request.resource.data.lastSeen is timestamp
+          && request.resource.data.updatedAt == request.time
+          && request.resource.data.expiresAt is timestamp
+          && (
+            (
+              request.resource.data.online == true
+              && request.resource.data.expiresAt > request.time
+              && request.resource.data.expiresAt <= request.time + duration.value(2, 'm')
+            )
+            ||
+            (
+              request.resource.data.online == false
+              && request.resource.data.expiresAt <= request.time
+            )
+          );
+
+        allow delete: if signedIn()
+          && request.auth.uid == userId;
+      }
     }
 
     // NOTIFICATIONS
