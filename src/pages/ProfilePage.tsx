@@ -21,6 +21,7 @@ import { useCall } from '@/contexts/CallContext';
 import { useSocialData } from '@/contexts/SocialDataContext';
 import { useToast } from '@/contexts/ToastContext';
 import { UserAvatar } from '@/components/ui/UserAvatar';
+import { subscribeToPresence, type DmPresence } from '@/services/dmService';
 import { PostCard } from '@/components/feed/PostCard';
 import { EditProfileModal } from '@/components/profile/EditProfileModal';
 import { FollowListModal } from '@/components/profile/FollowListModal';
@@ -31,7 +32,7 @@ import {
   updateUserProfileData,
 } from '@/services/userService';
 import type { UserProfile } from '@/types';
-import { formatCompactNumber, toDateSafe } from '@/utils/formatters';
+import { formatCompactNumber, formatTimeAgo, toDateSafe, toMillisSafe } from '@/utils/formatters';
 
 type ProfileTab = 'posts' | 'media' | 'likes';
 
@@ -58,6 +59,14 @@ export const ProfilePage: React.FC = () => {
   const [followModalKind, setFollowModalKind] = useState<'followers' | 'following' | null>(null);
   const [followPending, setFollowPending] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [profilePresence, setProfilePresence] = useState<DmPresence | null>(null);
+  const [presenceNow, setPresenceNow] = useState(Date.now());
+
+  const profileOnline = Boolean(
+    profilePresence?.online &&
+    toMillisSafe(profilePresence.updatedAt) > 0 &&
+    presenceNow - toMillisSafe(profilePresence.updatedAt) < 90000
+  );
 
   const quickAvatarRef = useRef<HTMLInputElement | null>(null);
 
@@ -66,6 +75,16 @@ export const ProfilePage: React.FC = () => {
     const counts = await getFollowCounts(targetUid);
     setFollowersCount(counts.followersCount);
     setFollowingCount(counts.followingCount);
+  }, [targetUid]);
+
+  useEffect(() => {
+    if (!targetUid) return;
+    const unsubscribe = subscribeToPresence(targetUid, setProfilePresence);
+    const refreshFreshness = window.setInterval(() => setPresenceNow(Date.now()), 30000);
+    return () => {
+      unsubscribe();
+      window.clearInterval(refreshFreshness);
+    };
   }, [targetUid]);
 
   // Real-time profile subscription for the target user
@@ -225,6 +244,12 @@ export const ProfilePage: React.FC = () => {
                 }}
                 className="ring-4 ring-white dark:ring-[#11141D] rounded-full"
               />
+              {profileOnline && (
+                <span
+                  title="Online now"
+                  className="absolute bottom-1 right-1 h-4 w-4 rounded-full bg-emerald-500 ring-4 ring-white dark:ring-[#11141D]"
+                />
+              )}
 
               {isOwnProfile && (
                 <>
@@ -326,6 +351,9 @@ export const ProfilePage: React.FC = () => {
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400">
               @{viewedProfile.handle}
+            </p>
+            <p className={profileOnline ? "mt-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400" : "mt-1 text-xs text-slate-500 dark:text-slate-500"}>
+              {profileOnline ? 'Online now' : profilePresence?.lastSeen ? `Last seen ${formatTimeAgo(profilePresence.lastSeen)}` : 'Offline'}
             </p>
 
             {viewedProfile.bio && (
