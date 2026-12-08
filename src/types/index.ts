@@ -126,6 +126,8 @@ export interface DmMessage {
   callStatus?: 'accepted' | 'declined';
   durationSec?: number;
   createdAt?: FirestoreTimestamp;
+  deliveredAt?: FirestoreTimestamp | null;
+  readAt?: FirestoreTimestamp | null;
 }
 
 export type CallType = 'audio' | 'video';
