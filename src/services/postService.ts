@@ -11,6 +11,7 @@ import {
   onSnapshot,
   writeBatch,
   increment,
+  runTransaction,
   serverTimestamp,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -380,4 +381,41 @@ export function computeTrendingFromPosts(posts: Post[]): TrendingTopic[] {
   }
 
   return dynamicTopics;
+}
+
+
+/** Idempotent Like action used by Android notification buttons. */
+export async function likePostFromNotification(
+  postId: string,
+  currentUser: UserProfile
+): Promise<void> {
+  if (!postId || !currentUser?.uid) throw new Error('Post or signed-in user is missing.');
+  const postRef = doc(db, 'posts', postId);
+  let likedNow = false;
+  let postOwnerUid = '';
+
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(postRef);
+    if (!snapshot.exists()) throw new Error('This post is no longer available.');
+    const data = snapshot.data();
+    postOwnerUid = String(data.uid || '');
+    const likedBy: string[] = Array.isArray(data.likedBy) ? data.likedBy : [];
+    if (likedBy.includes(currentUser.uid)) return;
+
+    transaction.update(postRef, {
+      likedBy: [...likedBy, currentUser.uid],
+      likesCount: Math.max(0, Number(data.likesCount) || 0) + 1,
+    });
+    likedNow = true;
+  });
+
+  if (likedNow && postOwnerUid && postOwnerUid !== currentUser.uid) {
+    sendSocialNotification({
+      recipientUid: postOwnerUid,
+      sender: currentUser,
+      type: 'like',
+      text: `${currentUser.displayName} liked your post.`,
+      postId,
+    }).catch(() => {});
+  }
 }
