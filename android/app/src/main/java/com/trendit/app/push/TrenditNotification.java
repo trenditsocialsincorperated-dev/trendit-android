@@ -52,6 +52,13 @@ public final class TrenditNotification {
             .setCategory("dm".equals(type) ? NotificationCompat.CATEGORY_MESSAGE : NotificationCompat.CATEGORY_SOCIAL);
 
         if ("dm".equals(type)) {
+            String sender = data.get("senderName");
+            String message = body == null || body.isEmpty() ? "New message" : body;
+            notification.setStyle(
+                new NotificationCompat.MessagingStyle("You")
+                    .addMessage(message, System.currentTimeMillis(),
+                        sender == null || sender.isEmpty() ? "Trendit" : sender)
+            );
             addReplyAction(context, notification, data, notificationId);
         } else if ("post".equals(type) && data.get("postId") != null && !data.get("postId").isEmpty()) {
             notification.addAction(
@@ -99,6 +106,8 @@ public final class TrenditNotification {
         )
             .addRemoteInput(remoteInput)
             .setAllowGeneratedReplies(true)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+            .setShowsUserInterface(true)
             .build();
 
         notification.addAction(replyAction);
