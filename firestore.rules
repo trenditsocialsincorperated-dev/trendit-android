@@ -116,7 +116,7 @@ service cloud.firestore {
         && request.resource.data.recipientUid is string
         && request.resource.data.recipientUid != request.auth.uid
         && request.resource.data.type in [
-          'like', 'follow', 'unfollow', 'reply', 'comment', 'post', 'dm'
+          'like', 'follow', 'unfollow', 'reply', 'comment', 'post', 'dm', 'call'
         ]
         && request.resource.data.text is string
         && request.resource.data.read == false;
