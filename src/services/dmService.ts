@@ -229,23 +229,32 @@ export function subscribeToPresence(uid: string, onUpdate: (presence: DmPresence
 
   return onSnapshot(sessionsRef, (snapshot) => {
     if (expiryTimer) clearTimeout(expiryTimer);
-    const now = Date.now();
     const sessions = snapshot.docs.map((item) => item.data());
-    const live = sessions
-      .filter((session) => session.online === true && toMillisSafe(session.expiresAt) > now)
-      .sort((a, b) => toMillisSafe(b.updatedAt) - toMillisSafe(a.updatedAt));
 
-    if (live.length > 0) {
-      const nextExpiry = Math.min(...live.map((session) => toMillisSafe(session.expiresAt)));
-      expiryTimer = setTimeout(() => onUpdate(null), Math.max(0, nextExpiry - Date.now()) + 100);
-      onUpdate({
-        online: true,
-        lastSeen: live[0].lastSeen,
-        updatedAt: live[0].updatedAt,
-      });
-    } else {
-      onUpdate(null);
-    }
+    const publishCurrentLeaseState = () => {
+      if (expiryTimer) clearTimeout(expiryTimer);
+      const now = Date.now();
+      const live = sessions
+        .filter((session) => session.online === true && toMillisSafe(session.expiresAt) > now)
+        .sort((a, b) => toMillisSafe(b.updatedAt) - toMillisSafe(a.updatedAt));
+
+      if (live.length > 0) {
+        const nextExpiry = Math.min(...live.map((session) => toMillisSafe(session.expiresAt)));
+        expiryTimer = setTimeout(
+          publishCurrentLeaseState,
+          Math.max(0, nextExpiry - Date.now()) + 100
+        );
+        onUpdate({
+          online: true,
+          lastSeen: live[0].lastSeen,
+          updatedAt: live[0].updatedAt,
+        });
+      } else {
+        onUpdate(null);
+      }
+    };
+
+    publishCurrentLeaseState();
   }, (error) => {
     if (expiryTimer) clearTimeout(expiryTimer);
     console.error('Presence listener error:', { uid, code: error.code, message: error.message });
