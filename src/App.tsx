@@ -30,6 +30,7 @@ import { SupportPage } from '@/pages/SupportPage';
 import { useToast } from '@/contexts/ToastContext';
 import { sendDirectMessageReply } from '@/services/dmService';
 import { likePostFromNotification } from '@/services/postService';
+import { updateOwnPresence } from '@/services/dmService';
 
 interface PushTapPayload {
   type?: string;
@@ -70,6 +71,25 @@ const AppRoutes: React.FC = () => {
   const navigate = useNavigate();
   const [pendingPushAction, setPendingPushAction] =
     useState<PushTapPayload | null>(null);
+
+  // Keep presence accurate across the whole app, not only while the chat page is open.
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return;
+    const updateVisibilityPresence = () =>
+      updateOwnPresence(uid, document.visibilityState === 'visible').catch(() => {});
+    updateVisibilityPresence();
+    const heartbeat = window.setInterval(updateVisibilityPresence, 30000);
+    const markOffline = () => updateOwnPresence(uid, false).catch(() => {});
+    document.addEventListener('visibilitychange', updateVisibilityPresence);
+    window.addEventListener('pagehide', markOffline);
+    return () => {
+      window.clearInterval(heartbeat);
+      document.removeEventListener('visibilitychange', updateVisibilityPresence);
+      window.removeEventListener('pagehide', markOffline);
+      markOffline();
+    };
+  }, [firebaseUser?.uid]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
