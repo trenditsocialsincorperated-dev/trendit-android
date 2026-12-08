@@ -825,7 +825,11 @@ public final class TrenditStoragePlugin extends Plugin {
 
     @PluginMethod
     public void getDriveAutoBackupStatus(PluginCall call) {
-        call.resolve(new JSObject(DriveBackupWorker.statusJson(getContext())));
+        try {
+            call.resolve(new JSObject(DriveBackupWorker.statusJson(getContext())));
+        } catch (org.json.JSONException error) {
+            call.reject("Could not read automatic Drive backup status.", error);
+        }
     }
 
     @PluginMethod
