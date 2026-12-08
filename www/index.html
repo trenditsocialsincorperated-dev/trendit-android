@@ -1428,19 +1428,6 @@
         <img id="lightboxImage" class="lightbox-img" src="" alt="Full view" onclick="event.stopPropagation()">
     </div>
     <script type="text/javascript">
-        var Tawk_API = Tawk_API || {}, Tawk_LoadStart = new Date();
-        function loadTawkSupport() {
-            if (window.__trenditTawkLoaded) return;
-            window.__trenditTawkLoaded = true;
-            (function(){
-                var s1=document.createElement("script"), s0=document.getElementsByTagName("script")[0];
-                s1.async=true;
-                s1.src='https://embed.tawk.to/6ab54dadcf7a34343bae62dc/default';
-                s1.charset='UTF-8';
-                s1.setAttribute('crossorigin','*');
-                s0.parentNode.insertBefore(s1,s0);
-            })();
-        }
         function toggleProfileDropdown(event) {
             if (event) event.stopPropagation();
             document.getElementById('profileDropdown').classList.toggle('active');
@@ -1450,20 +1437,6 @@
             if(d) d.classList.remove('active');
         }
         function openOwnProfileFromDropdown() { closeProfileDropdown(); switchTab('profile'); }
-        function openTawkSupport(event) {
-            if(event) event.stopPropagation();
-            loadTawkSupport();
-            closeProfileDropdown();
-            if(window.Tawk_API && typeof window.Tawk_API.maximize === 'function') {
-                window.Tawk_API.maximize();
-            } else {
-                var attempts=0, timer=setInterval(function(){
-                    attempts++;
-                    if(window.Tawk_API && typeof window.Tawk_API.maximize === 'function'){ clearInterval(timer); window.Tawk_API.maximize(); }
-                    else if(attempts>=40) clearInterval(timer);
-                },250);
-            }
-        }
         document.addEventListener('click', function(event){
             var w=document.querySelector('.profile-nav-wrapper');
             if(w && !w.contains(event.target)) closeProfileDropdown();
