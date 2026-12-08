@@ -212,7 +212,9 @@ export async function updateOwnPresence(uid: string, online: boolean): Promise<v
   if (!uid) return;
   await setDoc(doc(db, 'presence', uid), {
     online,
-    ...(online ? {} : { lastSeen: serverTimestamp() }),
+    // Firestore rules require a timestamp on creation; while online this is
+    // refreshed with the heartbeat and becomes the final last-seen time offline.
+    lastSeen: serverTimestamp(),
     updatedAt: serverTimestamp(),
   }, { merge: true });
 }
