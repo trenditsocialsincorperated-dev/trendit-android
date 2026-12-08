@@ -12,6 +12,7 @@ import {
   Pencil,
   Sun,
   UserCheck,
+  ShieldCheck,
   HardDriveDownload,
   RefreshCw,
   FolderOpen,
