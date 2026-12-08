@@ -30,7 +30,7 @@ The project ID and public Agora App ID are non-secret Wrangler variables in `wra
 
 The website now uses the existing `supportStaff/{uid}` records as the administrator allowlist. The Worker independently verifies each Firebase ID token and checks that the matching staff document has `active: true` and `role: "admin"` before allowing admin operations. Customer ticket endpoints only return or modify tickets whose `requesterUid` matches the signed-in user.
 
-The native support center stores tickets in `supportTickets`, messages in each ticket's `messages` subcollection, and administrator/AI activity in `auditEvents` subcollections (global AI changes are recorded in `supportAudit`). Gemini replies use `gemini-2.5-flash`. Global AI enablement is stored in `supportSettings/global`; ticket-level human takeover is stored using `aiPaused` and `humanTakeover` fields.
+The native support center stores tickets in `supportTickets`, messages in each ticket's `messages` subcollection, and administrator/AI activity in `auditEvents` subcollections (global AI changes are recorded in `supportAudit`). Gemini replies use `gemini-3.5-flash-lite` with a low thinking level for responsive support conversations. Global AI enablement is stored in `supportSettings/global`; ticket-level human takeover is stored using `aiPaused` and `humanTakeover` fields.
 
 After adding `GEMINI_API_KEY`, deploy a new Worker version. The customer Help Center is available from Settings → Trendit Help Center & Support. Admins can open the website-only Admin Center from the left sidebar. The current admin interface supports manual AI reply generation, human takeover, and resume controls; new customer messages trigger an automatic AI response when global AI is enabled and the ticket is not paused.
 
