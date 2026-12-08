@@ -22,7 +22,7 @@ type Message = {
   aiGenerated?: boolean;
 };
 
-const SUPPORT_API_BASE = (import.meta.env.VITE_SUPPORT_API_BASE_URL || 'https://trendit-android.trenditsocialsincorperated.workers.dev').replace(/\\/$/, '');
+const SUPPORT_API_BASE = (import.meta.env.VITE_SUPPORT_API_BASE_URL || 'https://trendit-android.trenditsocialsincorperated.workers.dev').replace(/\/$/, '');
 
 async function customerSupportApi(user: NonNullable<ReturnType<typeof useAuth>['firebaseUser']>, path: string, method = 'GET', body?: unknown) {
   const token = await user.getIdToken();
