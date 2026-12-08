@@ -73,6 +73,7 @@ export const MessagesPage: React.FC = () => {
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [followBusy, setFollowBusy] = useState(false);
   const [peerOnline, setPeerOnline] = useState(false);
+  const [onlineByUid, setOnlineByUid] = useState<Record<string, boolean>>({});
   const [peerTyping, setPeerTyping] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -211,6 +212,30 @@ export const MessagesPage: React.FC = () => {
     () => followedProfiles.filter((u) => !threadUserIds.has(u.uid)),
     [followedProfiles, threadUserIds]
   );
+
+  // Keep online dots current in the inbox and followed-people list.
+  const presenceTargetUids = useMemo(
+    () => Array.from(new Set([
+      ...inboxThreads.map((thread) => thread.user.uid),
+      ...quickStartContacts.map((person) => person.uid),
+    ])),
+    [inboxThreads, quickStartContacts]
+  );
+
+  useEffect(() => {
+    const unsubscribers = presenceTargetUids.map((uid) =>
+      subscribeToPresence(uid, (presence) => {
+        setOnlineByUid((current) => {
+          if (current[uid] === Boolean(presence?.online)) return current;
+          const next = { ...current };
+          if (presence?.online) next[uid] = true;
+          else delete next[uid];
+          return next;
+        });
+      })
+    );
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+  }, [presenceTargetUids]);
 
   const filteredInbox = useMemo(() => {
     const q = searchQuery.trim().toLowerCase().replace(/^@/, '');
@@ -418,7 +443,10 @@ export const MessagesPage: React.FC = () => {
                             : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
                         }`}
                       >
-                        <UserAvatar user={thread.user} size="md" />
+                        <div className="relative shrink-0">
+                          <UserAvatar user={thread.user} size="md" />
+                          {onlineByUid[thread.user.uid] && <span className="absolute right-0 bottom-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#11141D]" aria-label="Online" />}
+                        </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
@@ -465,7 +493,10 @@ export const MessagesPage: React.FC = () => {
                         }}
                         className="w-full px-5 py-3 flex items-center gap-3 text-left hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors"
                       >
-                        <UserAvatar user={person} size="md" />
+                        <div className="relative shrink-0">
+                          <UserAvatar user={person} size="md" />
+                          {onlineByUid[person.uid] && <span className="absolute right-0 bottom-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#11141D]" aria-label="Online" />}
+                        </div>
                         <div className="min-w-0 flex-1">
                           <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                             {person.displayName}
@@ -542,7 +573,10 @@ export const MessagesPage: React.FC = () => {
                             : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
                         }`}
                       >
-                        <UserAvatar user={person} size="sm" />
+                        <div className="relative shrink-0">
+                          <UserAvatar user={person} size="sm" />
+                          {onlineByUid[person.uid] && <span className="absolute right-0 bottom-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#11141D]" aria-label="Online" />}
+                        </div>
                         <div className="min-w-0 flex-1">
                           <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                             {person.displayName}
