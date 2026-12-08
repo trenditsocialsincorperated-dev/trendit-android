@@ -52,7 +52,10 @@ import {
   deleteTrenditDriveBackup,
   disconnectTrenditBackupAccount,
   listTrenditBackups,
+  updateTrenditDriveAutoBackupSettings,
+  getTrenditDriveAutoBackupStatus,
   type TrenditBackupStatus,
+  type TrenditDriveAutoBackupStatus,
 } from '@/services/trenditStorageService';
 
 export const SettingsPage: React.FC = () => {
@@ -77,6 +80,10 @@ export const SettingsPage: React.FC = () => {
   const [driveBackups, setDriveBackups] = useState<any[]>([]);
   const [drivePassword, setDrivePassword] = useState('');
   const [restorePassword, setRestorePassword] = useState('');
+  const [driveAutoStatus, setDriveAutoStatus] = useState<TrenditDriveAutoBackupStatus | null>(null);
+  const [driveAutoEnabled, setDriveAutoEnabled] = useState(false);
+  const [driveAutoFrequency, setDriveAutoFrequency] = useState(1);
+  const [driveAutoPassword, setDriveAutoPassword] = useState('');
 
   const prefs: Required<UserPreferences> = {
     notifyLikes: userProfile?.preferences?.notifyLikes ?? true,
@@ -137,6 +144,12 @@ export const SettingsPage: React.FC = () => {
         if (!active) return;
 
         setDriveConnected(Boolean(status.connected));
+        const autoStatus = await getTrenditDriveAutoBackupStatus();
+        if (active && autoStatus) {
+          setDriveAutoStatus(autoStatus);
+          setDriveAutoEnabled(Boolean(autoStatus.automaticEnabled));
+          setDriveAutoFrequency(autoStatus.frequencyDays || 1);
+        }
 
         if (status.connected) {
           try {
@@ -263,6 +276,8 @@ export const SettingsPage: React.FC = () => {
 
       setDriveConnected(false);
       setDriveBackups([]);
+      setDriveAutoEnabled(false);
+      setDriveAutoPassword('');
 
       showToast('Google Drive disconnected from this app session.', 'info');
     } catch (error: any) {
@@ -270,6 +285,40 @@ export const SettingsPage: React.FC = () => {
         error?.message || 'Could not disconnect Google Drive.',
         'error'
       );
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handleDriveAutoBackupSave = async () => {
+    if (driveBusy) return;
+    if (driveAutoEnabled && driveAutoPassword.length < 10) {
+      showToast('Set a Drive backup password with at least 10 characters.', 'error');
+      return;
+    }
+    if (driveAutoEnabled && !driveConnected) {
+      showToast('Connect Google Drive before enabling automatic cloud backups.', 'error');
+      return;
+    }
+
+    setDriveBusy(true);
+    try {
+      const status = await updateTrenditDriveAutoBackupSettings(
+        driveAutoEnabled,
+        driveAutoFrequency,
+        driveAutoEnabled ? driveAutoPassword : undefined
+      );
+      setDriveAutoStatus(status);
+      setDriveAutoEnabled(status.automaticEnabled);
+      setDriveAutoPassword('');
+      showToast(
+        status.automaticEnabled
+          ? `Automatic Google Drive backups enabled every ${status.frequencyDays === 1 ? '24 hours' : `${status.frequencyDays} days`}.`
+          : 'Automatic Google Drive backups paused.',
+        'success'
+      );
+    } catch (error: any) {
+      showToast(error?.message || 'Could not save automatic Drive backup settings.', 'error');
     } finally {
       setDriveBusy(false);
     }
@@ -864,6 +913,91 @@ export const SettingsPage: React.FC = () => {
 
           {driveConnected && (
             <>
+              <div className="rounded-2xl border border-violet-500/20 bg-violet-500/5 p-3 space-y-3">
+                <div>
+                  <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Automatic Google Drive backups
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    Upload an encrypted portable archive on a schedule, independently of local backups.
+                  </p>
+                </div>
+
+                <label className="flex items-center gap-2 text-sm text-slate-800 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={driveAutoEnabled}
+                    onChange={(event) => setDriveAutoEnabled(event.target.checked)}
+                    className="accent-violet-600"
+                  />
+                  Enable automatic Drive backups
+                </label>
+
+                <div className="space-y-1">
+                  <label htmlFor="trendit-drive-auto-frequency" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Backup interval
+                  </label>
+                  <select
+                    id="trendit-drive-auto-frequency"
+                    value={driveAutoFrequency}
+                    onChange={(event) => setDriveAutoFrequency(Number(event.target.value))}
+                    className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#171C29] px-3 text-sm text-slate-900 dark:text-slate-100"
+                  >
+                    <option value={1}>Every 24 hours</option>
+                    <option value={7}>Every 7 days</option>
+                    <option value={30}>Every 30 days</option>
+                    <option value={90}>Every 90 days</option>
+                  </select>
+                </div>
+
+                {driveAutoEnabled && (
+                  <div className="space-y-1">
+                    <label htmlFor="trendit-drive-auto-password" className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Automatic backup password
+                    </label>
+                    <input
+                      id="trendit-drive-auto-password"
+                      type="password"
+                      autoComplete="new-password"
+                      value={driveAutoPassword}
+                      onChange={(event) => setDriveAutoPassword(event.target.value)}
+                      placeholder="At least 10 characters"
+                      className="w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#171C29] px-3 text-sm text-slate-900 dark:text-slate-100"
+                    />
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Trendit encrypts this password with Android Keystore on this device. Keep a separate copy: you will need it to restore on another phone.
+                    </p>
+                  </div>
+                )}
+
+                <div className="text-[11px] text-slate-600 dark:text-slate-400 space-y-1">
+                  <div>
+                    {driveAutoStatus?.lastBackupTime
+                      ? `Last successful cloud backup: ${new Date(driveAutoStatus.lastBackupTime).toLocaleString()}`
+                      : 'No automatic Google Drive backup has completed yet.'}
+                  </div>
+                  {driveAutoStatus?.requiresAuthorization && (
+                    <div className="text-amber-600 dark:text-amber-400">
+                      Google Drive needs reauthorization. Reconnect Drive to resume.
+                    </div>
+                  )}
+                  {driveAutoStatus?.lastError && (
+                    <div className="text-rose-600 dark:text-rose-400">
+                      {driveAutoStatus.lastError}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={driveBusy || (driveAutoEnabled && driveAutoPassword.length < 10)}
+                  onClick={handleDriveAutoBackupSave}
+                  className="w-full min-h-[42px] rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-sm font-semibold text-white"
+                >
+                  {driveBusy ? 'Saving…' : 'Save automatic backup settings'}
+                </button>
+              </div>
+
               <div className="space-y-2">
                 <label
                   htmlFor="trendit-drive-password"
