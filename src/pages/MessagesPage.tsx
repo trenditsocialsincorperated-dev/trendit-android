@@ -4,6 +4,8 @@ import {
   ArrowLeft,
   ImagePlus,
   Loader2,
+  Mic,
+  Square,
   MessageSquarePlus,
   Music,
   Phone,
@@ -25,6 +27,12 @@ import {
   sendDirectMessageToUser,
   subscribeToDmInbox,
   subscribeToThreadMessages,
+  subscribeToPresence,
+  subscribeToTypingState,
+  updateOwnPresence,
+  updateTypingState,
+  markThreadMessagesDelivered,
+  markThreadMessagesRead,
 } from '@/services/dmService';
 import { uploadMediaAsset } from '@/services/mediaService';
 import { getUserProfile, searchAllUsers, toggleFollowUser } from '@/services/userService';
@@ -64,11 +72,27 @@ export const MessagesPage: React.FC = () => {
   const [sending, setSending] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [followBusy, setFollowBusy] = useState(false);
+  const [peerOnline, setPeerOnline] = useState(false);
+  const [peerTyping, setPeerTyping] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const currentUid = userProfile?.uid || '';
+
+  // Presence heartbeat for this signed-in session.
+  useEffect(() => {
+    if (!currentUid) return;
+    updateOwnPresence(currentUid, true).catch((error) => console.warn('Presence update failed:', error));
+    const heartbeat = window.setInterval(() => updateOwnPresence(currentUid, true).catch(() => {}), 30000);
+    const markOffline = () => updateOwnPresence(currentUid, false).catch(() => {});
+    window.addEventListener('pagehide', markOffline);
+    return () => { window.clearInterval(heartbeat); window.removeEventListener('pagehide', markOffline); markOffline(); };
+  }, [currentUid]);
 
   // Subscribe to real-time DM inbox threads
   useEffect(() => {
@@ -150,11 +174,17 @@ export const MessagesPage: React.FC = () => {
       if (!active) return;
       setMessages(items);
       setMessagesLoading(false);
+      markThreadMessagesDelivered(threadId, items, currentUid).catch((error) => console.warn('Delivery receipt update failed:', error));
+      if (document.visibilityState === 'visible') markThreadMessagesRead(threadId, items, currentUid).catch((error) => console.warn('Read receipt update failed:', error));
     });
+    const unsubPresence = subscribeToPresence(activePeerUid, (presence) => { if (active) setPeerOnline(Boolean(presence?.online)); });
+    const unsubTyping = subscribeToTypingState(threadId, activePeerUid, (typing) => { if (active) setPeerTyping(typing); });
 
     return () => {
       active = false;
       unsubMsgs();
+      unsubPresence();
+      unsubTyping();
     };
   }, [activePeerUid, currentUid]);
 
@@ -269,6 +299,38 @@ export const MessagesPage: React.FC = () => {
       setSending(false);
       setUploadPct(null);
     }
+  };
+
+  const handleTypingChange = (value: string) => {
+    setDraftText(value);
+    if (!currentUid || !activePeerUid) return;
+    const threadId = dmThreadId(currentUid, activePeerUid);
+    updateTypingState(threadId, currentUid, true).catch(() => {});
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = setTimeout(() => updateTypingState(threadId, currentUid, false).catch(() => {}), 1800);
+  };
+
+  const toggleVoiceRecording = async () => {
+    if (isRecording && recorderRef.current) { recorderRef.current.stop(); return; }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      recordingChunksRef.current = [];
+      recorder.ondataavailable = (event) => { if (event.data.size > 0) recordingChunksRef.current.push(event.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(recordingChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        stream.getTracks().forEach((track) => track.stop());
+        if (blob.size > 0) {
+          const extension = blob.type.includes('mp4') ? 'm4a' : 'webm';
+          const file = new File([blob], 'trendit-voice-note-' + Date.now() + '.' + extension, { type: blob.type });
+          if (selectedPreview) URL.revokeObjectURL(selectedPreview);
+          setSelectedFile(file); setSelectedMediaType('audio'); setSelectedPreview(URL.createObjectURL(file));
+        }
+        setIsRecording(false); recorderRef.current = null;
+      };
+      recorder.start(); setIsRecording(true);
+    } catch (error: any) { showToast(error?.message || 'Microphone access is unavailable.', 'error'); }
   };
 
   const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -571,8 +633,9 @@ export const MessagesPage: React.FC = () => {
                       {peerProfile.displayName}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      @{peerProfile.handle}
+                      @{peerProfile.handle} · {peerOnline ? 'Online' : 'Offline'}
                     </div>
+                    {peerTyping && <div className="text-[11px] text-violet-500 font-semibold animate-pulse">typing…</div>}
                   </div>
                 </button>
               </div>
@@ -738,8 +801,9 @@ export const MessagesPage: React.FC = () => {
                         )}
                       </div>
 
-                      <span className="mt-1 px-1 text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                      <span className="mt-1 px-1 text-[11px] text-slate-400 dark:text-slate-500 tabular-nums inline-flex items-center gap-1">
                         {formatClockTime(msg.createdAt) || formatTimeAgo(msg.createdAt)}
+                        {isMine && <span title={msg.readAt ? 'Seen' : msg.deliveredAt ? 'Delivered' : 'Sent'} className={msg.readAt ? 'text-violet-500 font-bold' : 'text-slate-400'}>{msg.readAt ? '✓✓' : msg.deliveredAt ? '✓✓' : '✓'}</span>}
                       </span>
                     </div>
                   );
@@ -826,7 +890,7 @@ export const MessagesPage: React.FC = () => {
 
                   <textarea
                     value={draftText}
-                    onChange={(e) => setDraftText(e.target.value)}
+                    onChange={(e) => handleTypingChange(e.target.value)}
                     onKeyDown={handleComposerKeyDown}
                     rows={1}
                     placeholder={`Message @${peerProfile.handle}...`}
@@ -834,8 +898,18 @@ export const MessagesPage: React.FC = () => {
                   />
 
                   <button
+                    type="button"
+                    onClick={toggleVoiceRecording}
+                    aria-label={isRecording ? 'Stop voice recording' : 'Record voice message'}
+                    title={isRecording ? 'Stop recording' : 'Record voice message'}
+                    className={'min-h-[44px] min-w-[44px] rounded-2xl border flex items-center justify-center shrink-0 ' + (isRecording ? 'bg-rose-600 text-white border-rose-600 animate-pulse' : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0E15] text-violet-600')}
+                  >
+                    {isRecording ? <Square className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                  </button>
+
+                  <button
                     type="submit"
-                    disabled={sending || (!draftText.trim() && !selectedFile)}
+                    disabled={sending || isRecording || (!draftText.trim() && !selectedFile)}
                     aria-label="Send message"
                     className="min-h-[44px] min-w-[44px] px-4 rounded-2xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-coral-500 text-white font-semibold text-sm flex items-center justify-center gap-1.5 shadow-sm hover:opacity-95 disabled:opacity-45 transition-opacity shrink-0"
                   >
