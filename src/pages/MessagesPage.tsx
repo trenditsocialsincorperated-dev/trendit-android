@@ -42,6 +42,7 @@ import {
   formatCallDuration,
   formatClockTime,
   formatTimeAgo,
+  toMillisSafe,
 } from '@/utils/formatters';
 
 export const MessagesPage: React.FC = () => {
@@ -88,10 +89,18 @@ export const MessagesPage: React.FC = () => {
   useEffect(() => {
     if (!currentUid) return;
     updateOwnPresence(currentUid, true).catch((error) => console.warn('Presence update failed:', error));
-    const heartbeat = window.setInterval(() => updateOwnPresence(currentUid, true).catch(() => {}), 30000);
+    const updateVisibilityPresence = () =>
+      updateOwnPresence(currentUid, document.visibilityState === 'visible').catch(() => {});
+    const heartbeat = window.setInterval(updateVisibilityPresence, 30000);
     const markOffline = () => updateOwnPresence(currentUid, false).catch(() => {});
+    document.addEventListener('visibilitychange', updateVisibilityPresence);
     window.addEventListener('pagehide', markOffline);
-    return () => { window.clearInterval(heartbeat); window.removeEventListener('pagehide', markOffline); markOffline(); };
+    return () => {
+      window.clearInterval(heartbeat);
+      document.removeEventListener('visibilitychange', updateVisibilityPresence);
+      window.removeEventListener('pagehide', markOffline);
+      markOffline();
+    };
   }, [currentUid]);
 
   // Subscribe to real-time DM inbox threads
@@ -170,14 +179,28 @@ export const MessagesPage: React.FC = () => {
     });
 
     const threadId = dmThreadId(currentUid, activePeerUid);
+    const latestMessages: { current: DmMessage[] } = { current: [] };
+    const markVisibleMessagesRead = () => {
+      if (active && document.visibilityState === 'visible') {
+        markThreadMessagesRead(threadId, latestMessages.current, currentUid)
+          .catch((error) => console.warn('Read receipt update failed:', error));
+      }
+    };
     const unsubMsgs = subscribeToThreadMessages(threadId, (items) => {
       if (!active) return;
+      latestMessages.current = items;
       setMessages(items);
       setMessagesLoading(false);
       markThreadMessagesDelivered(threadId, items, currentUid).catch((error) => console.warn('Delivery receipt update failed:', error));
-      if (document.visibilityState === 'visible') markThreadMessagesRead(threadId, items, currentUid).catch((error) => console.warn('Read receipt update failed:', error));
+      markVisibleMessagesRead();
     });
-    const unsubPresence = subscribeToPresence(activePeerUid, (presence) => { if (active) setPeerOnline(Boolean(presence?.online)); });
+    document.addEventListener('visibilitychange', markVisibleMessagesRead);
+    const unsubPresence = subscribeToPresence(activePeerUid, (presence) => {
+      if (!active) return;
+      const updatedAt = toMillisSafe(presence?.updatedAt);
+      const fresh = updatedAt > 0 && Date.now() - updatedAt < 90000;
+      setPeerOnline(Boolean(presence?.online && fresh));
+    });
     const unsubTyping = subscribeToTypingState(threadId, activePeerUid, (typing) => { if (active) setPeerTyping(typing); });
 
     return () => {
@@ -185,6 +208,9 @@ export const MessagesPage: React.FC = () => {
       unsubMsgs();
       unsubPresence();
       unsubTyping();
+      document.removeEventListener('visibilitychange', markVisibleMessagesRead);
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+      updateTypingState(threadId, currentUid, false).catch(() => {});
     };
   }, [activePeerUid, currentUid]);
 
@@ -313,6 +339,9 @@ export const MessagesPage: React.FC = () => {
   const toggleVoiceRecording = async () => {
     if (isRecording && recorderRef.current) { recorderRef.current.stop(); return; }
     try {
+      if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Voice recording is not supported on this device.');
+      }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
       recorderRef.current = recorder;
