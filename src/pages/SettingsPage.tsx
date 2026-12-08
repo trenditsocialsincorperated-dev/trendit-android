@@ -253,6 +253,12 @@ export const SettingsPage: React.FC = () => {
       await authorizeTrenditDrive();
       setDriveConnected(true);
 
+      const autoStatus = await getTrenditDriveAutoBackupStatus();
+      if (autoStatus) {
+        setDriveAutoStatus(autoStatus);
+        setDriveAutoEnabled(Boolean(autoStatus.automaticEnabled));
+        setDriveAutoFrequency(autoStatus.frequencyDays || 1);
+      }
       await refreshDriveBackups();
 
       showToast('Google Drive connected for Trendit backups.', 'success');
