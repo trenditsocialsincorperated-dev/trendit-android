@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { Camera } from '@capacitor/camera';
+import { Capacitor } from '@capacitor/core';
 import {
   ArrowLeft,
   ImagePlus,
@@ -12,6 +14,7 @@ import {
   PhoneIncoming,
   PhoneMissed,
   PhoneOutgoing,
+  Paperclip,
   Search,
   Send,
   UserPlus,
@@ -36,6 +39,7 @@ import {
 import { uploadMediaAsset } from '@/services/mediaService';
 import { getUserProfile, searchAllUsers, toggleFollowUser } from '@/services/userService';
 import type { DmMessage, DmThreadSummary, MediaType, UserProfile } from '@/types';
+import type { DmPresence } from '@/services/dmService';
 import {
   dmThreadId,
   formatCallDuration,
@@ -43,6 +47,13 @@ import {
   formatTimeAgo,
   toMillisSafe,
 } from '@/utils/formatters';
+
+function getPresenceLabel(presence?: DmPresence) {
+  if (presence?.online) return 'Online';
+  if (!presence?.lastSeen) return 'Offline';
+  const ago = formatTimeAgo(presence.lastSeen);
+  return ago === 'Just now' ? 'Last seen just now' : `Last seen ${ago} ago`;
+}
 
 export const MessagesPage: React.FC = () => {
   const { uid: activePeerUid } = useParams<{ uid?: string }>();
@@ -72,18 +83,27 @@ export const MessagesPage: React.FC = () => {
   const [sending, setSending] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [followBusy, setFollowBusy] = useState(false);
-  const [peerOnline, setPeerOnline] = useState(false);
-  const [onlineByUid, setOnlineByUid] = useState<Record<string, boolean>>({});
+  const [presenceByUid, setPresenceByUid] = useState<Record<string, DmPresence>>({});
+
   const [peerTyping, setPeerTyping] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recordingChunksRef = useRef<Blob[]>([]);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaFileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const currentUid = userProfile?.uid || '';
+  const peerPresence = activePeerUid ? presenceByUid[activePeerUid] : undefined;
+
+  useEffect(() => {
+    if (!isRecording) return;
+    const timer = window.setInterval(() => setRecordingSeconds((seconds) => seconds + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
 
   // Subscribe to real-time DM inbox threads
   useEffect(() => {
@@ -177,18 +197,11 @@ export const MessagesPage: React.FC = () => {
       markVisibleMessagesRead();
     });
     document.addEventListener('visibilitychange', markVisibleMessagesRead);
-    const unsubPresence = subscribeToPresence(activePeerUid, (presence) => {
-      if (!active) return;
-      const updatedAt = toMillisSafe(presence?.updatedAt);
-      const fresh = updatedAt > 0 && Date.now() - updatedAt < 90000;
-      setPeerOnline(Boolean(presence?.online && fresh));
-    });
     const unsubTyping = subscribeToTypingState(threadId, activePeerUid, (typing) => { if (active) setPeerTyping(typing); });
 
     return () => {
       active = false;
       unsubMsgs();
-      unsubPresence();
       unsubTyping();
       document.removeEventListener('visibilitychange', markVisibleMessagesRead);
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
@@ -213,22 +226,22 @@ export const MessagesPage: React.FC = () => {
     [followedProfiles, threadUserIds]
   );
 
-  // Keep online dots current in the inbox and followed-people list.
+  // Subscribe once per person, including the currently open conversation.
   const presenceTargetUids = useMemo(
     () => Array.from(new Set([
       ...inboxThreads.map((thread) => thread.user.uid),
       ...quickStartContacts.map((person) => person.uid),
+      ...(activePeerUid ? [activePeerUid] : []),
     ])),
-    [inboxThreads, quickStartContacts]
+    [inboxThreads, quickStartContacts, activePeerUid]
   );
 
   useEffect(() => {
     const unsubscribers = presenceTargetUids.map((uid) =>
       subscribeToPresence(uid, (presence) => {
-        setOnlineByUid((current) => {
-          if (current[uid] === Boolean(presence?.online)) return current;
+        setPresenceByUid((current) => {
           const next = { ...current };
-          if (presence?.online) next[uid] = true;
+          if (presence) next[uid] = presence;
           else delete next[uid];
           return next;
         });
@@ -256,22 +269,49 @@ export const MessagesPage: React.FC = () => {
     setSelectedPreview(null);
     setSelectedMediaType(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
+    if (mediaFileInputRef.current) mediaFileInputRef.current.value = '';
+  };
+
+  const setAttachmentFromFile = (file: File) => {
+    if (selectedPreview) URL.revokeObjectURL(selectedPreview);
+    const kind: MediaType = file.type.startsWith('video/')
+      ? 'video'
+      : file.type.startsWith('audio/')
+        ? 'audio'
+        : 'image';
+    setSelectedFile(file);
+    setSelectedMediaType(kind);
+    setSelectedPreview(URL.createObjectURL(file));
   };
 
   const handlePickFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (selectedPreview) URL.revokeObjectURL(selectedPreview);
+    if (file) setAttachmentFromFile(file);
+    e.target.value = '';
+  };
 
-    const kind: MediaType = file.type.startsWith('video/')
-      ? 'video'
-      : file.type.startsWith('audio/')
-      ? 'audio'
-      : 'image';
-
-    setSelectedFile(file);
-    setSelectedMediaType(kind);
-    setSelectedPreview(URL.createObjectURL(file));
+  const handlePickImage = async () => {
+    if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('Camera')) {
+      fileInputRef.current?.click();
+      return;
+    }
+    try {
+      const { results } = await Camera.chooseFromGallery({ quality: 90 });
+      const photo = results?.[0];
+      if (!photo?.webPath) return;
+      const response = await fetch(photo.webPath);
+      if (!response.ok) throw new Error('Could not read the selected photo.');
+      const blob = await response.blob();
+      const mimeType = blob.type || 'image/jpeg';
+      const extension = mimeType.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg';
+      const file = new File([blob], `trendit-photo-${Date.now()}.${extension}`, { type: mimeType });
+      setAttachmentFromFile(file);
+    } catch (error: any) {
+      const message = String(error?.message || '');
+      if (/cancel/i.test(message)) return;
+      console.error('Trendit photo picker failed:', error);
+      showToast(message || 'Could not open the Android photo picker.', 'error');
+    }
   };
 
   const handleFollowPeer = async () => {
@@ -364,6 +404,7 @@ export const MessagesPage: React.FC = () => {
         }
         setIsRecording(false); recorderRef.current = null;
       };
+      setRecordingSeconds(0);
       recorder.start(); setIsRecording(true);
     } catch (error: any) { showToast(error?.message || 'Microphone access is unavailable.', 'error'); }
   };
@@ -445,7 +486,7 @@ export const MessagesPage: React.FC = () => {
                       >
                         <div className="relative shrink-0">
                           <UserAvatar user={thread.user} size="md" />
-                          {onlineByUid[thread.user.uid] && <span className="absolute right-0 bottom-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#11141D]" aria-label="Online" />}
+                          {presenceByUid[thread.user.uid]?.online && <span className="absolute right-0 bottom-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#11141D]" aria-label="Online" />}
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
@@ -495,7 +536,7 @@ export const MessagesPage: React.FC = () => {
                       >
                         <div className="relative shrink-0">
                           <UserAvatar user={person} size="md" />
-                          {onlineByUid[person.uid] && <span className="absolute right-0 bottom-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#11141D]" aria-label="Online" />}
+                          {presenceByUid[person.uid]?.online && <span className="absolute right-0 bottom-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#11141D]" aria-label="Online" />}
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
@@ -575,7 +616,7 @@ export const MessagesPage: React.FC = () => {
                       >
                         <div className="relative shrink-0">
                           <UserAvatar user={person} size="sm" />
-                          {onlineByUid[person.uid] && <span className="absolute right-0 bottom-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#11141D]" aria-label="Online" />}
+                          {presenceByUid[person.uid]?.online && <span className="absolute right-0 bottom-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#11141D]" aria-label="Online" />}
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
@@ -677,7 +718,7 @@ export const MessagesPage: React.FC = () => {
                       {peerProfile.displayName}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      @{peerProfile.handle} · {peerOnline ? 'Online' : 'Offline'}
+                      @{peerProfile.handle} · {getPresenceLabel(peerPresence)}
                     </div>
                     {peerTyping && <div className="text-[11px] text-violet-500 font-semibold animate-pulse">typing…</div>}
                   </div>
@@ -886,8 +927,9 @@ export const MessagesPage: React.FC = () => {
                     {selectedMediaType === 'video' ? (
                       <video src={selectedPreview} className="w-16 h-16 rounded-xl object-cover" />
                     ) : selectedMediaType === 'audio' ? (
-                      <div className="w-12 h-12 rounded-xl bg-violet-600/15 text-violet-500 flex items-center justify-center">
-                        <Music className="w-5 h-5" />
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Music className="w-5 h-5 shrink-0 text-violet-500" />
+                        <audio src={selectedPreview} controls preload="metadata" className="w-48 max-w-full h-10" />
                       </div>
                     ) : (
                       <img
@@ -915,21 +957,34 @@ export const MessagesPage: React.FC = () => {
                   </div>
                 )}
 
+                {isRecording && (
+                  <div className="mb-3 flex items-center gap-2 rounded-xl bg-rose-500/10 px-3 py-2 text-sm text-rose-600 dark:text-rose-400">
+                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                    <span className="font-semibold">Recording voice note</span>
+                    <span className="ml-auto font-bold tabular-nums">{formatCallDuration(recordingSeconds)}</span>
+                  </div>
+                )}
+
                 <div className="flex items-end gap-2">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*,video/*,audio/*"
-                    onChange={handlePickFile}
-                    className="hidden"
-                  />
+                  <input ref={fileInputRef} type="file" accept="image/*" onChange={handlePickFile} className="hidden" />
+                  <input ref={mediaFileInputRef} type="file" accept="video/*,audio/*" onChange={handlePickFile} className="hidden" />
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    aria-label="Attach photo, video, or audio"
+                    onClick={() => void handlePickImage()}
+                    aria-label="Choose photo"
+                    title="Choose photo"
                     className="min-h-[44px] min-w-[44px] rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0E15] text-slate-600 dark:text-slate-300 hover:text-violet-600 dark:hover:text-violet-400 flex items-center justify-center shrink-0 transition-colors"
                   >
                     <ImagePlus className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => mediaFileInputRef.current?.click()}
+                    aria-label="Attach video or audio"
+                    title="Attach video or audio"
+                    className="min-h-[44px] min-w-[40px] rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0E15] text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0"
+                  >
+                    <Paperclip className="w-4 h-4" />
                   </button>
 
                   <textarea
