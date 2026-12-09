@@ -226,40 +226,38 @@ const presenceSessionId = getPresenceSessionId();
 export function subscribeToPresence(uid: string, onUpdate: (presence: DmPresence | null) => void): Unsubscribe {
   let expiryTimer: ReturnType<typeof setTimeout> | null = null;
   const sessionsRef = collection(db, 'presence', uid, 'sessions');
-
-  return onSnapshot(sessionsRef, (snapshot) => {
-    if (expiryTimer) clearTimeout(expiryTimer);
+  const unsubscribe = onSnapshot(sessionsRef, (snapshot) => {
+    if (expiryTimer) { clearTimeout(expiryTimer); expiryTimer = null; }
     const sessions = snapshot.docs.map((item) => item.data());
-
     const publishCurrentLeaseState = () => {
-      if (expiryTimer) clearTimeout(expiryTimer);
+      if (expiryTimer) { clearTimeout(expiryTimer); expiryTimer = null; }
       const now = Date.now();
       const live = sessions
         .filter((session) => session.online === true && toMillisSafe(session.expiresAt) > now)
         .sort((a, b) => toMillisSafe(b.updatedAt) - toMillisSafe(a.updatedAt));
-
       if (live.length > 0) {
         const nextExpiry = Math.min(...live.map((session) => toMillisSafe(session.expiresAt)));
-        expiryTimer = setTimeout(
-          publishCurrentLeaseState,
-          Math.max(0, nextExpiry - Date.now()) + 100
-        );
-        onUpdate({
-          online: true,
-          lastSeen: live[0].lastSeen,
-          updatedAt: live[0].updatedAt,
-        });
-      } else {
-        onUpdate(null);
+        expiryTimer = setTimeout(publishCurrentLeaseState, Math.max(0, nextExpiry - Date.now()) + 100);
+        const latestActive = live[0];
+        onUpdate({ online: true, lastSeen: latestActive.lastSeen || latestActive.updatedAt, updatedAt: latestActive.updatedAt });
+        return;
       }
+      const latestSession = [...sessions].sort(
+        (a, b) => toMillisSafe(b.lastSeen || b.updatedAt) - toMillisSafe(a.lastSeen || a.updatedAt)
+      )[0];
+      onUpdate({ online: false, lastSeen: latestSession?.lastSeen || latestSession?.updatedAt, updatedAt: latestSession?.updatedAt });
     };
-
     publishCurrentLeaseState();
   }, (error) => {
     if (expiryTimer) clearTimeout(expiryTimer);
+    expiryTimer = null;
     console.error('Presence listener error:', { uid, code: error.code, message: error.message });
     onUpdate(null);
   });
+  return () => {
+    if (expiryTimer) clearTimeout(expiryTimer);
+    unsubscribe();
+  };
 }
 
 export async function updateOwnPresence(uid: string, online: boolean): Promise<void> {
