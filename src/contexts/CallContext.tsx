@@ -90,7 +90,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const connectedAtMsRef = useRef<number | null>(null);
   const historyWrittenRef = useRef<boolean>(false);
   const callDocUnsubRef = useRef<Unsubscribe | null>(null);
-  const callTimeoutRef = useRef<ReturnType<typeof window.setTimeout> | null>(null);
+  const callTimeoutRef = useRef<number | null>(null);
   const stopRingtone = useCallback(() => {
     const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
     nativePush?.stopIncomingCallAlert?.().catch?.(() => {});
