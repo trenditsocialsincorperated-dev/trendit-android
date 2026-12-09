@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { computeTrendingFromPosts, fetchMoreFeedPosts, subscribeToFeedPosts } from '@/services/postService';
 import type { QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
@@ -64,6 +64,7 @@ export const SocialDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [hasMorePosts, setHasMorePosts] = useState(false);
   const [loadingMorePosts, setLoadingMorePosts] = useState(false);
   const [feedCursor, setFeedCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const loadedOlderPages = useRef(false);
   const [rawStories, setRawStories] = useState<Story[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
@@ -75,6 +76,7 @@ export const SocialDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!firebaseUser) {
       setPosts([]);
       setFeedCursor(null);
+      loadedOlderPages.current = false;
       setHasMorePosts(false);
       setRawStories([]);
       setNotifications([]);
@@ -85,9 +87,15 @@ export const SocialDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     setPostsLoading(true);
     const unsubPosts = subscribeToFeedPosts((page) => {
-      setPosts(page.posts);
-      setFeedCursor(page.lastDoc);
-      setHasMorePosts(page.hasMore);
+      const liveIds = new Set(page.posts.map((post) => post.id));
+      setPosts((current) => [
+        ...page.posts,
+        ...current.filter((post) => !liveIds.has(post.id)),
+      ]);
+      if (!loadedOlderPages.current) {
+        setFeedCursor(page.lastDoc);
+        setHasMorePosts(page.hasMore);
+      }
       setPostsLoading(false);
     });
 
@@ -109,6 +117,7 @@ export const SocialDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const loadMorePosts = async () => {
     if (!feedCursor || !hasMorePosts || loadingMorePosts) return;
+    loadedOlderPages.current = true;
     setLoadingMorePosts(true);
     try {
       const page = await fetchMoreFeedPosts(feedCursor);
