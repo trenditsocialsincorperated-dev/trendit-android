@@ -131,7 +131,7 @@ export interface DmMessage {
 }
 
 export type CallType = 'audio' | 'video';
-export type CallStatus = 'ringing' | 'accepted' | 'declined' | 'ended';
+export type CallStatus = 'calling' | 'ringing' | 'accepted' | 'declined' | 'ended' | 'unavailable';
 
 export interface CallSession {
   id: string;
