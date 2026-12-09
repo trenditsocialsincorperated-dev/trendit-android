@@ -248,7 +248,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           calleeUid: targetUid,
           type,
           channel,
-          status: 'ringing',
+          status: 'calling',
           createdAt: serverTimestamp(),
         });
 
@@ -292,6 +292,17 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           if (data.status === 'unavailable') {
             setCallStatusText('User is unavailable');
+            if (!historyWrittenRef.current) {
+              historyWrittenRef.current = true;
+              await recordCallHistoryItem({
+                callId,
+                callerUid: userProfile.uid,
+                calleeUid: targetUid,
+                callType: type,
+                callStatus: 'declined',
+                durationSec: 0,
+              }).catch(() => {});
+            }
             window.setTimeout(() => { cleanupCallState(); }, 2200);
             return;
           }
