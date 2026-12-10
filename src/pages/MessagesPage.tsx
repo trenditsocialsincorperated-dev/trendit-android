@@ -15,6 +15,8 @@ import {
   PhoneMissed,
   PhoneOutgoing,
   Paperclip,
+  Play,
+  Pause,
   Search,
   Send,
   UserPlus,
@@ -55,6 +57,54 @@ function getPresenceLabel(presence?: DmPresence) {
   return ago === 'Just now' ? 'Last seen just now' : `Last seen ${ago} ago`;
 }
 
+function formatAudioTime(seconds: number) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
+const VoiceNotePlayer: React.FC<{ src: string; compact?: boolean }> = ({ src, compact = false }) => {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  useEffect(() => {
+    const audio = audioRef.current;
+    setPlaying(false); setCurrentTime(0); setDuration(0);
+    if (audio) { audio.pause(); audio.currentTime = 0; }
+  }, [src]);
+  const togglePlayback = async () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.paused) {
+      try { await audio.play(); setPlaying(true); }
+      catch (error) { console.warn('Voice note playback failed:', error); setPlaying(false); }
+    } else { audio.pause(); setPlaying(false); }
+  };
+  return (
+    <div className={`flex w-full min-w-0 max-w-full items-center gap-3 rounded-2xl ${compact ? 'bg-slate-100 dark:bg-[#171C29] border border-slate-200 dark:border-slate-800 p-3' : 'bg-black/10 p-2'}`}>
+      <audio ref={audioRef} src={src} preload="metadata" playsInline
+        onLoadedMetadata={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
+        onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
+        onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+        onEnded={() => { setPlaying(false); setCurrentTime(0); }} onPause={() => setPlaying(false)} className="hidden" />
+      <button type="button" onClick={() => void togglePlayback()} aria-label={playing ? 'Pause voice note' : 'Play voice note'}
+        className="h-11 w-11 shrink-0 rounded-full bg-violet-600 text-white flex items-center justify-center shadow-sm active:scale-95 transition-transform">
+        {playing ? <Pause className="h-5 w-5 fill-current" /> : <Play className="h-5 w-5 fill-current ml-0.5" />}
+      </button>
+      <div className="min-w-0 flex-1">
+        <input aria-label="Voice note position" type="range" min={0} max={duration || 1} step={0.1}
+          value={Math.min(currentTime, duration || 0)}
+          onChange={(event) => { const audio = audioRef.current; if (!audio) return; const t = Number(event.target.value); audio.currentTime = t; setCurrentTime(t); }}
+          className="block w-full min-w-0 h-4 accent-violet-600 cursor-pointer" />
+        <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] font-medium tabular-nums text-slate-500 dark:text-slate-400">
+          <span>{formatAudioTime(currentTime)}</span><span>{formatAudioTime(duration)}</span>
+        </div>
+      </div>
+      <Music className="h-5 w-5 shrink-0 text-violet-500" />
+    </div>
+  );
+}
 export const MessagesPage: React.FC = () => {
   const { uid: activePeerUid } = useParams<{ uid?: string }>();
   const navigate = useNavigate();
@@ -721,8 +771,10 @@ export const MessagesPage: React.FC = () => {
                     <div className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
                       {peerProfile.displayName}
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      @{peerProfile.handle} · {getPresenceLabel(peerPresence)}
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">@{peerProfile.handle}</div>
+                    <div className={`mt-0.5 flex items-center gap-1.5 text-xs font-semibold ${peerPresence?.online ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${peerPresence?.online ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                      <span>{getPresenceLabel(peerPresence)}</span>
                     </div>
                     {peerTyping && <div className="text-[11px] text-violet-500 font-semibold animate-pulse">typing…</div>}
                   </div>
@@ -867,10 +919,7 @@ export const MessagesPage: React.FC = () => {
                                 className="max-h-72 w-full rounded-xl bg-black object-contain"
                               />
                             ) : msg.mediaType === 'audio' ? (
-                              <div className="flex items-center gap-2 p-2 rounded-xl bg-black/15">
-                                <Music className="w-4 h-4 shrink-0" />
-                                <audio src={msg.mediaUrl} controls className="w-full h-9" />
-                              </div>
+                              <VoiceNotePlayer src={msg.mediaUrl} />
                             ) : (
                               <img
                                 src={msg.mediaUrl}
@@ -927,14 +976,11 @@ export const MessagesPage: React.FC = () => {
                 className="p-3 sm:p-4 bg-white dark:bg-[#11141D] border-t border-slate-200/80 dark:border-slate-800/80"
               >
                 {selectedPreview && (
-                  <div className="mb-3 relative inline-flex items-center gap-3 p-2 pr-9 rounded-2xl bg-slate-100 dark:bg-[#171C29] border border-slate-200 dark:border-slate-800">
+                  <div className="mb-3 relative flex w-full min-w-0 max-w-full items-center gap-3 p-2 pr-10 rounded-2xl bg-slate-100 dark:bg-[#171C29] border border-slate-200 dark:border-slate-800 overflow-hidden">
                     {selectedMediaType === 'video' ? (
                       <video src={selectedPreview} className="w-16 h-16 rounded-xl object-cover" />
                     ) : selectedMediaType === 'audio' ? (
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Music className="w-5 h-5 shrink-0 text-violet-500" />
-                        <audio src={selectedPreview} controls preload="metadata" className="w-48 max-w-full h-10" />
-                      </div>
+                      <div className="min-w-0 flex-1"><VoiceNotePlayer src={selectedPreview} compact /></div>
                     ) : (
                       <img
                         src={selectedPreview}
@@ -942,7 +988,7 @@ export const MessagesPage: React.FC = () => {
                         className="w-16 h-16 rounded-xl object-cover"
                       />
                     )}
-                    <div className="text-xs text-slate-600 dark:text-slate-300 max-w-[180px] truncate">
+                    <div className="min-w-0 max-w-[180px] truncate text-xs text-slate-600 dark:text-slate-300">
                       {selectedFile?.name}
                       {uploadPct !== null && (
                         <div className="text-[11px] font-semibold text-violet-500 tabular-nums mt-0.5">
