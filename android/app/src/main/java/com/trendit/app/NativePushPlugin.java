@@ -157,7 +157,7 @@ public class NativePushPlugin extends Plugin {
 
     @PluginMethod
     public void stopIncomingCallAlert(PluginCall call) {
-        IncomingCallService.stop(getContext());
+        IncomingCallService.stop(getContext(), call.getString("callId"));
         call.resolve();
     }
 }
