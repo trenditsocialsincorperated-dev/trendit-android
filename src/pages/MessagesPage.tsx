@@ -440,7 +440,11 @@ export const MessagesPage: React.FC = () => {
         throw new Error('Voice recording is not supported on this device.');
       }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
+      const supportedAudioTypes = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
+      const preferredAudioType = supportedAudioTypes.find((type) => MediaRecorder.isTypeSupported?.(type));
+      const recorder = preferredAudioType
+        ? new MediaRecorder(stream, { mimeType: preferredAudioType })
+        : new MediaRecorder(stream);
       recorderRef.current = recorder;
       recordingChunksRef.current = [];
       recorder.ondataavailable = (event) => { if (event.data.size > 0) recordingChunksRef.current.push(event.data); };
@@ -448,8 +452,9 @@ export const MessagesPage: React.FC = () => {
         const blob = new Blob(recordingChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
         stream.getTracks().forEach((track) => track.stop());
         if (blob.size > 0) {
-          const extension = blob.type.includes('mp4') ? 'm4a' : 'webm';
-          const file = new File([blob], 'trendit-voice-note-' + Date.now() + '.' + extension, { type: blob.type });
+          const audioMimeType = blob.type || recorder.mimeType || 'audio/webm';
+          const extension = audioMimeType.includes('mp4') ? 'm4a' : audioMimeType.includes('ogg') ? 'ogg' : 'webm';
+          const file = new File([blob], 'trendit-voice-note-' + Date.now() + '.' + extension, { type: audioMimeType });
           if (selectedPreview) URL.revokeObjectURL(selectedPreview);
           setSelectedFile(file); setSelectedMediaType('audio'); setSelectedPreview(URL.createObjectURL(file));
         }
@@ -980,7 +985,13 @@ export const MessagesPage: React.FC = () => {
                     {selectedMediaType === 'video' ? (
                       <video src={selectedPreview} className="w-16 h-16 rounded-xl object-cover" />
                     ) : selectedMediaType === 'audio' ? (
-                      <div className="min-w-0 flex-1"><VoiceNotePlayer src={selectedPreview} compact /></div>
+                      <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+                        <VoiceNotePlayer src={selectedPreview} compact />
+                        <div className="min-w-0 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                          {selectedFile?.name}
+                          {uploadPct !== null && <span className="ml-2 font-semibold text-violet-500">Uploading {uploadPct}%</span>}
+                        </div>
+                      </div>
                     ) : (
                       <img
                         src={selectedPreview}
@@ -988,14 +999,12 @@ export const MessagesPage: React.FC = () => {
                         className="w-16 h-16 rounded-xl object-cover"
                       />
                     )}
-                    <div className="min-w-0 max-w-[180px] truncate text-xs text-slate-600 dark:text-slate-300">
-                      {selectedFile?.name}
-                      {uploadPct !== null && (
-                        <div className="text-[11px] font-semibold text-violet-500 tabular-nums mt-0.5">
-                          Uploading {uploadPct}%
-                        </div>
-                      )}
-                    </div>
+                    {selectedMediaType !== 'audio' && (
+                      <div className="min-w-0 max-w-[180px] truncate text-xs text-slate-600 dark:text-slate-300">
+                        {selectedFile?.name}
+                        {uploadPct !== null && <div className="text-[11px] font-semibold text-violet-500 tabular-nums mt-0.5">Uploading {uploadPct}%</div>}
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={clearAttachment}
