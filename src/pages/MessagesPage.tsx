@@ -1,15 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { Camera } from '@capacitor/camera';
+import { Capacitor } from '@capacitor/core';
 import {
   ArrowLeft,
   ImagePlus,
   Loader2,
+  Mic,
+  Square,
   MessageSquarePlus,
   Music,
   Phone,
   PhoneIncoming,
   PhoneMissed,
   PhoneOutgoing,
+  Paperclip,
+  Play,
+  Pause,
   Search,
   Send,
   UserPlus,
@@ -25,17 +32,81 @@ import {
   sendDirectMessageToUser,
   subscribeToDmInbox,
   subscribeToThreadMessages,
+  subscribeToPresence,
+  subscribeToTypingState,
+  updateTypingState,
+  markThreadMessagesDelivered,
+  markThreadMessagesRead,
 } from '@/services/dmService';
 import { uploadMediaAsset } from '@/services/mediaService';
 import { getUserProfile, searchAllUsers, toggleFollowUser } from '@/services/userService';
 import type { DmMessage, DmThreadSummary, MediaType, UserProfile } from '@/types';
+import type { DmPresence } from '@/services/dmService';
 import {
   dmThreadId,
   formatCallDuration,
   formatClockTime,
   formatTimeAgo,
+  toMillisSafe,
 } from '@/utils/formatters';
 
+function getPresenceLabel(presence?: DmPresence) {
+  if (presence?.online) return 'Online';
+  // Older presence sessions may have updatedAt but no lastSeen field.
+  const lastSeen = presence?.lastSeen || presence?.updatedAt;
+  if (!lastSeen) return 'Offline';
+  const ago = formatTimeAgo(lastSeen);
+  return ago === 'Just now' ? 'Last seen just now' : `Last seen ${ago} ago`;
+}
+
+function formatAudioTime(seconds: number) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const whole = Math.floor(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
+const VoiceNotePlayer: React.FC<{ src: string; compact?: boolean }> = ({ src, compact = false }) => {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  useEffect(() => {
+    const audio = audioRef.current;
+    setPlaying(false); setCurrentTime(0); setDuration(0);
+    if (audio) { audio.pause(); audio.currentTime = 0; }
+  }, [src]);
+  const togglePlayback = async () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (audio.paused) {
+      try { await audio.play(); setPlaying(true); }
+      catch (error) { console.warn('Voice note playback failed:', error); setPlaying(false); }
+    } else { audio.pause(); setPlaying(false); }
+  };
+  return (
+    <div className={`flex w-full min-w-0 max-w-full items-center gap-3 rounded-2xl ${compact ? 'bg-slate-100 dark:bg-[#171C29] border border-slate-200 dark:border-slate-800 p-3' : 'bg-black/10 p-2'}`}>
+      <audio ref={audioRef} src={src} preload="metadata" playsInline
+        onLoadedMetadata={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
+        onDurationChange={(event) => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
+        onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+        onEnded={() => { setPlaying(false); setCurrentTime(0); }} onPause={() => setPlaying(false)} className="hidden" />
+      <button type="button" onClick={() => void togglePlayback()} aria-label={playing ? 'Pause voice note' : 'Play voice note'}
+        className="h-11 w-11 shrink-0 rounded-full bg-violet-600 text-white flex items-center justify-center shadow-sm active:scale-95 transition-transform">
+        {playing ? <Pause className="h-5 w-5 fill-current" /> : <Play className="h-5 w-5 fill-current ml-0.5" />}
+      </button>
+      <div className="min-w-0 flex-1">
+        <input aria-label="Voice note position" type="range" min={0} max={duration || 1} step={0.1}
+          value={Math.min(currentTime, duration || 0)}
+          onChange={(event) => { const audio = audioRef.current; if (!audio) return; const t = Number(event.target.value); audio.currentTime = t; setCurrentTime(t); }}
+          className="block w-full min-w-0 h-4 accent-violet-600 cursor-pointer" />
+        <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] font-medium tabular-nums text-slate-500 dark:text-slate-400">
+          <span>{formatAudioTime(currentTime)}</span><span>{formatAudioTime(duration)}</span>
+        </div>
+      </div>
+      <Music className="h-5 w-5 shrink-0 text-violet-500" />
+    </div>
+  );
+}
 export const MessagesPage: React.FC = () => {
   const { uid: activePeerUid } = useParams<{ uid?: string }>();
   const navigate = useNavigate();
@@ -64,11 +135,27 @@ export const MessagesPage: React.FC = () => {
   const [sending, setSending] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [followBusy, setFollowBusy] = useState(false);
+  const [presenceByUid, setPresenceByUid] = useState<Record<string, DmPresence>>({});
+
+  const [peerTyping, setPeerTyping] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaFileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const currentUid = userProfile?.uid || '';
+  const peerPresence = activePeerUid ? presenceByUid[activePeerUid] : undefined;
+
+  useEffect(() => {
+    if (!isRecording) return;
+    const timer = window.setInterval(() => setRecordingSeconds((seconds) => seconds + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
 
   // Subscribe to real-time DM inbox threads
   useEffect(() => {
@@ -146,15 +233,31 @@ export const MessagesPage: React.FC = () => {
     });
 
     const threadId = dmThreadId(currentUid, activePeerUid);
+    const latestMessages: { current: DmMessage[] } = { current: [] };
+    const markVisibleMessagesRead = () => {
+      if (active && document.visibilityState === 'visible') {
+        markThreadMessagesRead(threadId, latestMessages.current, currentUid)
+          .catch((error) => console.warn('Read receipt update failed:', error));
+      }
+    };
     const unsubMsgs = subscribeToThreadMessages(threadId, (items) => {
       if (!active) return;
+      latestMessages.current = items;
       setMessages(items);
       setMessagesLoading(false);
+      markThreadMessagesDelivered(threadId, items, currentUid).catch((error) => console.warn('Delivery receipt update failed:', error));
+      markVisibleMessagesRead();
     });
+    document.addEventListener('visibilitychange', markVisibleMessagesRead);
+    const unsubTyping = subscribeToTypingState(threadId, activePeerUid, (typing) => { if (active) setPeerTyping(typing); });
 
     return () => {
       active = false;
       unsubMsgs();
+      unsubTyping();
+      document.removeEventListener('visibilitychange', markVisibleMessagesRead);
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+      updateTypingState(threadId, currentUid, false).catch(() => {});
     };
   }, [activePeerUid, currentUid]);
 
@@ -175,6 +278,31 @@ export const MessagesPage: React.FC = () => {
     [followedProfiles, threadUserIds]
   );
 
+  // Subscribe once per person, including the currently open conversation.
+  const presenceTargetUids = useMemo(
+    () => Array.from(new Set([
+      ...inboxThreads.map((thread) => thread.user.uid),
+      ...quickStartContacts.map((person) => person.uid),
+      ...directoryResults.map((person) => person.uid),
+      ...(activePeerUid ? [activePeerUid] : []),
+    ])),
+    [inboxThreads, quickStartContacts, directoryResults, activePeerUid]
+  );
+
+  useEffect(() => {
+    const unsubscribers = presenceTargetUids.map((uid) =>
+      subscribeToPresence(uid, (presence) => {
+        setPresenceByUid((current) => {
+          const next = { ...current };
+          if (presence) next[uid] = presence;
+          else delete next[uid];
+          return next;
+        });
+      })
+    );
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+  }, [presenceTargetUids]);
+
   const filteredInbox = useMemo(() => {
     const q = searchQuery.trim().toLowerCase().replace(/^@/, '');
     if (!q) return inboxThreads;
@@ -194,22 +322,49 @@ export const MessagesPage: React.FC = () => {
     setSelectedPreview(null);
     setSelectedMediaType(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
+    if (mediaFileInputRef.current) mediaFileInputRef.current.value = '';
+  };
+
+  const setAttachmentFromFile = (file: File) => {
+    if (selectedPreview) URL.revokeObjectURL(selectedPreview);
+    const kind: MediaType = file.type.startsWith('video/')
+      ? 'video'
+      : file.type.startsWith('audio/')
+        ? 'audio'
+        : 'image';
+    setSelectedFile(file);
+    setSelectedMediaType(kind);
+    setSelectedPreview(URL.createObjectURL(file));
   };
 
   const handlePickFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (selectedPreview) URL.revokeObjectURL(selectedPreview);
+    if (file) setAttachmentFromFile(file);
+    e.target.value = '';
+  };
 
-    const kind: MediaType = file.type.startsWith('video/')
-      ? 'video'
-      : file.type.startsWith('audio/')
-      ? 'audio'
-      : 'image';
-
-    setSelectedFile(file);
-    setSelectedMediaType(kind);
-    setSelectedPreview(URL.createObjectURL(file));
+  const handlePickImage = async () => {
+    if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable('Camera')) {
+      fileInputRef.current?.click();
+      return;
+    }
+    try {
+      const { results } = await Camera.chooseFromGallery({ quality: 90 });
+      const photo = results?.[0];
+      if (!photo?.webPath) return;
+      const response = await fetch(photo.webPath);
+      if (!response.ok) throw new Error('Could not read the selected photo.');
+      const blob = await response.blob();
+      const mimeType = blob.type || 'image/jpeg';
+      const extension = mimeType.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg';
+      const file = new File([blob], `trendit-photo-${Date.now()}.${extension}`, { type: mimeType });
+      setAttachmentFromFile(file);
+    } catch (error: any) {
+      const message = String(error?.message || '');
+      if (/cancel/i.test(message)) return;
+      console.error('Trendit photo picker failed:', error);
+      showToast(message || 'Could not open the Android photo picker.', 'error');
+    }
   };
 
   const handleFollowPeer = async () => {
@@ -269,6 +424,47 @@ export const MessagesPage: React.FC = () => {
       setSending(false);
       setUploadPct(null);
     }
+  };
+
+  const handleTypingChange = (value: string) => {
+    setDraftText(value);
+    if (!currentUid || !activePeerUid) return;
+    const threadId = dmThreadId(currentUid, activePeerUid);
+    updateTypingState(threadId, currentUid, true).catch(() => {});
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = setTimeout(() => updateTypingState(threadId, currentUid, false).catch(() => {}), 1800);
+  };
+
+  const toggleVoiceRecording = async () => {
+    if (isRecording && recorderRef.current) { recorderRef.current.stop(); return; }
+    try {
+      if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Voice recording is not supported on this device.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const supportedAudioTypes = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
+      const preferredAudioType = supportedAudioTypes.find((type) => MediaRecorder.isTypeSupported?.(type));
+      const recorder = preferredAudioType
+        ? new MediaRecorder(stream, { mimeType: preferredAudioType })
+        : new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      recordingChunksRef.current = [];
+      recorder.ondataavailable = (event) => { if (event.data.size > 0) recordingChunksRef.current.push(event.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(recordingChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        stream.getTracks().forEach((track) => track.stop());
+        if (blob.size > 0) {
+          const audioMimeType = blob.type || recorder.mimeType || 'audio/webm';
+          const extension = audioMimeType.includes('mp4') ? 'm4a' : audioMimeType.includes('ogg') ? 'ogg' : 'webm';
+          const file = new File([blob], 'trendit-voice-note-' + Date.now() + '.' + extension, { type: audioMimeType });
+          if (selectedPreview) URL.revokeObjectURL(selectedPreview);
+          setSelectedFile(file); setSelectedMediaType('audio'); setSelectedPreview(URL.createObjectURL(file));
+        }
+        setIsRecording(false); recorderRef.current = null;
+      };
+      setRecordingSeconds(0);
+      recorder.start(); setIsRecording(true);
+    } catch (error: any) { showToast(error?.message || 'Microphone access is unavailable.', 'error'); }
   };
 
   const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -346,7 +542,10 @@ export const MessagesPage: React.FC = () => {
                             : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
                         }`}
                       >
-                        <UserAvatar user={thread.user} size="md" />
+                        <div className="relative shrink-0">
+                          <UserAvatar user={thread.user} size="md" />
+                          {presenceByUid[thread.user.uid]?.online && <span className="absolute right-0 bottom-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#11141D]" aria-label="Online" />}
+                        </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
@@ -393,7 +592,10 @@ export const MessagesPage: React.FC = () => {
                         }}
                         className="w-full px-5 py-3 flex items-center gap-3 text-left hover:bg-slate-50 dark:hover:bg-white/[0.03] transition-colors"
                       >
-                        <UserAvatar user={person} size="md" />
+                        <div className="relative shrink-0">
+                          <UserAvatar user={person} size="md" />
+                          {presenceByUid[person.uid]?.online && <span className="absolute right-0 bottom-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#11141D]" aria-label="Online" />}
+                        </div>
                         <div className="min-w-0 flex-1">
                           <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                             {person.displayName}
@@ -429,7 +631,10 @@ export const MessagesPage: React.FC = () => {
                             : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
                         }`}
                       >
-                        <UserAvatar user={thread.user} size="md" />
+                        <div className="relative shrink-0">
+                          <UserAvatar user={thread.user} size="md" />
+                          {presenceByUid[thread.user.uid]?.online && <span className="absolute right-0 bottom-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#11141D]" aria-label="Online" />}
+                        </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
                             <span className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
@@ -442,7 +647,7 @@ export const MessagesPage: React.FC = () => {
                             )}
                           </div>
                           <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                            {thread.lastMessage || `Tap to chat with @${thread.user.handle}`}
+                            {presenceByUid[thread.user.uid]?.online ? 'Online now' : presenceByUid[thread.user.uid]?.lastSeen ? getPresenceLabel(presenceByUid[thread.user.uid]) : (thread.lastMessage || `Tap to chat with @${thread.user.handle}`)}
                           </p>
                         </div>
                       </button>
@@ -470,13 +675,16 @@ export const MessagesPage: React.FC = () => {
                             : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
                         }`}
                       >
-                        <UserAvatar user={person} size="sm" />
+                        <div className="relative shrink-0">
+                          <UserAvatar user={person} size="sm" />
+                          {presenceByUid[person.uid]?.online && <span className="absolute right-0 bottom-0 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#11141D]" aria-label="Online" />}
+                        </div>
                         <div className="min-w-0 flex-1">
                           <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                             {person.displayName}
                           </div>
                           <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                            @{person.handle}
+                            @{person.handle} · {getPresenceLabel(presenceByUid[person.uid])}
                           </div>
                         </div>
                       </button>
@@ -570,9 +778,12 @@ export const MessagesPage: React.FC = () => {
                     <div className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
                       {peerProfile.displayName}
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      @{peerProfile.handle}
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">@{peerProfile.handle}</div>
+                    <div className={`mt-0.5 flex items-center gap-1.5 text-xs font-semibold ${peerPresence?.online ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${peerPresence?.online ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                      <span>{getPresenceLabel(peerPresence)}</span>
                     </div>
+                    {peerTyping && <div className="text-[11px] text-violet-500 font-semibold animate-pulse">typing…</div>}
                   </div>
                 </button>
               </div>
@@ -715,10 +926,7 @@ export const MessagesPage: React.FC = () => {
                                 className="max-h-72 w-full rounded-xl bg-black object-contain"
                               />
                             ) : msg.mediaType === 'audio' ? (
-                              <div className="flex items-center gap-2 p-2 rounded-xl bg-black/15">
-                                <Music className="w-4 h-4 shrink-0" />
-                                <audio src={msg.mediaUrl} controls className="w-full h-9" />
-                              </div>
+                              <VoiceNotePlayer src={msg.mediaUrl} />
                             ) : (
                               <img
                                 src={msg.mediaUrl}
@@ -738,8 +946,9 @@ export const MessagesPage: React.FC = () => {
                         )}
                       </div>
 
-                      <span className="mt-1 px-1 text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                      <span className="mt-1 px-1 text-[11px] text-slate-400 dark:text-slate-500 tabular-nums inline-flex items-center gap-1">
                         {formatClockTime(msg.createdAt) || formatTimeAgo(msg.createdAt)}
+                        {isMine && <span title={msg.readAt ? 'Seen' : msg.deliveredAt ? 'Delivered' : 'Sent'} className={msg.readAt ? 'text-violet-500 font-bold' : 'text-slate-400'}>{msg.readAt ? '✓✓' : msg.deliveredAt ? '✓✓' : '✓'}</span>}
                       </span>
                     </div>
                   );
@@ -774,12 +983,16 @@ export const MessagesPage: React.FC = () => {
                 className="p-3 sm:p-4 bg-white dark:bg-[#11141D] border-t border-slate-200/80 dark:border-slate-800/80"
               >
                 {selectedPreview && (
-                  <div className="mb-3 relative inline-flex items-center gap-3 p-2 pr-9 rounded-2xl bg-slate-100 dark:bg-[#171C29] border border-slate-200 dark:border-slate-800">
+                  <div className="mb-3 relative flex w-full min-w-0 max-w-full items-center gap-3 p-2 pr-10 rounded-2xl bg-slate-100 dark:bg-[#171C29] border border-slate-200 dark:border-slate-800 overflow-hidden">
                     {selectedMediaType === 'video' ? (
                       <video src={selectedPreview} className="w-16 h-16 rounded-xl object-cover" />
                     ) : selectedMediaType === 'audio' ? (
-                      <div className="w-12 h-12 rounded-xl bg-violet-600/15 text-violet-500 flex items-center justify-center">
-                        <Music className="w-5 h-5" />
+                      <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+                        <VoiceNotePlayer src={selectedPreview} compact />
+                        <div className="min-w-0 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                          {selectedFile?.name}
+                          {uploadPct !== null && <span className="ml-2 font-semibold text-violet-500">Uploading {uploadPct}%</span>}
+                        </div>
                       </div>
                     ) : (
                       <img
@@ -788,14 +1001,12 @@ export const MessagesPage: React.FC = () => {
                         className="w-16 h-16 rounded-xl object-cover"
                       />
                     )}
-                    <div className="text-xs text-slate-600 dark:text-slate-300 max-w-[180px] truncate">
-                      {selectedFile?.name}
-                      {uploadPct !== null && (
-                        <div className="text-[11px] font-semibold text-violet-500 tabular-nums mt-0.5">
-                          Uploading {uploadPct}%
-                        </div>
-                      )}
-                    </div>
+                    {selectedMediaType !== 'audio' && (
+                      <div className="min-w-0 max-w-[180px] truncate text-xs text-slate-600 dark:text-slate-300">
+                        {selectedFile?.name}
+                        {uploadPct !== null && <div className="text-[11px] font-semibold text-violet-500 tabular-nums mt-0.5">Uploading {uploadPct}%</div>}
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={clearAttachment}
@@ -807,26 +1018,39 @@ export const MessagesPage: React.FC = () => {
                   </div>
                 )}
 
+                {isRecording && (
+                  <div className="mb-3 flex items-center gap-2 rounded-xl bg-rose-500/10 px-3 py-2 text-sm text-rose-600 dark:text-rose-400">
+                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                    <span className="font-semibold">Recording voice note</span>
+                    <span className="ml-auto font-bold tabular-nums">{formatCallDuration(recordingSeconds)}</span>
+                  </div>
+                )}
+
                 <div className="flex items-end gap-2">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*,video/*,audio/*"
-                    onChange={handlePickFile}
-                    className="hidden"
-                  />
+                  <input ref={fileInputRef} type="file" accept="image/*" onChange={handlePickFile} className="hidden" />
+                  <input ref={mediaFileInputRef} type="file" accept="video/*,audio/*" onChange={handlePickFile} className="hidden" />
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    aria-label="Attach photo, video, or audio"
+                    onClick={() => void handlePickImage()}
+                    aria-label="Choose photo"
+                    title="Choose photo"
                     className="min-h-[44px] min-w-[44px] rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0E15] text-slate-600 dark:text-slate-300 hover:text-violet-600 dark:hover:text-violet-400 flex items-center justify-center shrink-0 transition-colors"
                   >
                     <ImagePlus className="w-5 h-5" />
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => mediaFileInputRef.current?.click()}
+                    aria-label="Attach video or audio"
+                    title="Attach video or audio"
+                    className="min-h-[44px] min-w-[40px] rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0E15] text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0"
+                  >
+                    <Paperclip className="w-4 h-4" />
+                  </button>
 
                   <textarea
                     value={draftText}
-                    onChange={(e) => setDraftText(e.target.value)}
+                    onChange={(e) => handleTypingChange(e.target.value)}
                     onKeyDown={handleComposerKeyDown}
                     rows={1}
                     placeholder={`Message @${peerProfile.handle}...`}
@@ -834,8 +1058,18 @@ export const MessagesPage: React.FC = () => {
                   />
 
                   <button
+                    type="button"
+                    onClick={toggleVoiceRecording}
+                    aria-label={isRecording ? 'Stop voice recording' : 'Record voice message'}
+                    title={isRecording ? 'Stop recording' : 'Record voice message'}
+                    className={'min-h-[44px] min-w-[44px] rounded-2xl border flex items-center justify-center shrink-0 ' + (isRecording ? 'bg-rose-600 text-white border-rose-600 animate-pulse' : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0E15] text-violet-600')}
+                  >
+                    {isRecording ? <Square className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                  </button>
+
+                  <button
                     type="submit"
-                    disabled={sending || (!draftText.trim() && !selectedFile)}
+                    disabled={sending || isRecording || (!draftText.trim() && !selectedFile)}
                     aria-label="Send message"
                     className="min-h-[44px] min-w-[44px] px-4 rounded-2xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-coral-500 text-white font-semibold text-sm flex items-center justify-center gap-1.5 shadow-sm hover:opacity-95 disabled:opacity-45 transition-opacity shrink-0"
                   >

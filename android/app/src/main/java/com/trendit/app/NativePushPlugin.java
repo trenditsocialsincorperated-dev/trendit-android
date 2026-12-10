@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import androidx.core.content.ContextCompat;
+import androidx.core.app.RemoteInput;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -71,23 +72,35 @@ public class NativePushPlugin extends Plugin {
     }
 
     /**
-     * Capacitor forwards both the launch Intent and subsequent singleTask
-     * intents here. Retaining the event is important because the WebView and
-     * React listener may not be ready when Android first launches the app.
+     * Process the launch Intent once the Capacitor bridge is ready. This is
+     * essential for RemoteInput replies when Android creates a fresh Activity
+     * because Trendit was not running.
      */
+    @Override
+    public void load() {
+        super.load();
+        dispatchNotificationIntent(getActivity() == null ? null : getActivity().getIntent());
+    }
+
+    /** Process subsequent notification actions while the Activity is alive. */
     @Override
     protected void handleOnNewIntent(Intent intent) {
         super.handleOnNewIntent(intent);
+        dispatchNotificationIntent(intent);
+    }
+
+    private void dispatchNotificationIntent(Intent intent) {
         if (intent == null) return;
 
         String payloadJson = intent.getStringExtra(EXTRA_NOTIFICATION_DATA);
+        String action = intent.getStringExtra("trendit_action");
+        boolean hasCustomPayload = payloadJson != null && !payloadJson.trim().isEmpty();
+
         try {
             JSObject payload;
-            if (payloadJson != null && !payloadJson.trim().isEmpty()) {
+            if (hasCustomPayload) {
                 payload = new JSObject(payloadJson);
             } else {
-                // FCM-managed background notifications attach their data fields
-                // directly to the launch Intent rather than our custom extra.
                 payload = new JSObject();
                 String[] keys = {
                     "type", "recipientUid", "senderUid", "senderName",
@@ -104,13 +117,25 @@ public class NativePushPlugin extends Plugin {
                 }
                 if (!hasType) return;
             }
+
+            if (action != null && !action.trim().isEmpty()) {
+                payload.put("action", action);
+                if ("reply".equals(action)) {
+                    android.os.Bundle remoteResults = RemoteInput.getResultsFromIntent(intent);
+                    if (remoteResults != null) {
+                        CharSequence reply = remoteResults.getCharSequence("trendit_reply_text");
+                        if (reply != null) payload.put("replyText", reply.toString());
+                    }
+                }
+            }
+
             notifyListeners("notificationAction", payload, true);
         } catch (org.json.JSONException error) {
-            android.util.Log.e("TrenditNativePush", "Invalid notification tap payload", error);
+            android.util.Log.e("TrenditNativePush", "Invalid notification action payload", error);
+        } finally {
+            intent.removeExtra(EXTRA_NOTIFICATION_DATA);
+            intent.removeExtra("trendit_action");
         }
-
-        // Prevent this same Activity intent from being processed again.
-        intent.removeExtra(EXTRA_NOTIFICATION_DATA);
     }
 
     @PluginMethod
@@ -119,6 +144,8 @@ public class NativePushPlugin extends Plugin {
         intent.setAction(IncomingCallService.ACTION_START);
         String callerName = call.getString("callerName");
         intent.putExtra("callerName", callerName == null ? "Trendit user" : callerName);
+        String callId = call.getString("callId");
+        intent.putExtra("callId", callId == null ? "" : callId);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getContext().startForegroundService(intent);
@@ -130,7 +157,7 @@ public class NativePushPlugin extends Plugin {
 
     @PluginMethod
     public void stopIncomingCallAlert(PluginCall call) {
-        IncomingCallService.stop(getContext());
+        IncomingCallService.stop(getContext(), call.getString("callId"));
         call.resolve();
     }
 }

@@ -17,7 +17,7 @@ public class TrenditFirebaseMessagingService extends FirebaseMessagingService {
                 "declined".equals(callAction) ||
                 "accepted".equals(callAction)
             ) {
-                IncomingCallService.stop(this);
+                IncomingCallService.stop(this, message.getData().get("callId"));
                 return;
             }
 

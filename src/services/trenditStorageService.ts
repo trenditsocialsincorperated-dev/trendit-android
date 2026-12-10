@@ -35,6 +35,16 @@ export interface TrenditDriveConnectionStatus {
   account?: string;
 }
 
+export interface TrenditDriveAutoBackupStatus {
+  automaticEnabled: boolean;
+  frequencyDays: number;
+  lastBackupTime?: number | null;
+  nextBackupTime?: number | null;
+  lastBackupFile?: string;
+  lastError?: string;
+  requiresAuthorization?: boolean;
+}
+
 interface TrenditStorageNativePlugin {
   initializeTrenditStorage(): Promise<NativeBackupStatus>;
   isTrenditNativeStorageAvailable(): Promise<{ available: boolean }>;
@@ -66,6 +76,14 @@ interface TrenditStorageNativePlugin {
   authorizeDriveAccess(): Promise<unknown>;
 
   checkDriveConnection(): Promise<TrenditDriveConnectionStatus>;
+
+  updateDriveAutoBackupSettings(options: {
+    automaticEnabled: boolean;
+    frequencyDays: number;
+    password?: string;
+  }): Promise<TrenditDriveAutoBackupStatus>;
+
+  getDriveAutoBackupStatus(): Promise<TrenditDriveAutoBackupStatus>;
 
   uploadLocalBackupToDrive(options: {
     fileName: string;
@@ -293,4 +311,23 @@ export async function archiveThreadMessages(
     threadId,
     messages,
   });
+}
+
+
+export async function updateTrenditDriveAutoBackupSettings(
+  automaticEnabled: boolean,
+  frequencyDays: number,
+  password?: string
+): Promise<TrenditDriveAutoBackupStatus> {
+  if (!isNativeAndroid()) return unavailable();
+  return NativeStorage.updateDriveAutoBackupSettings({
+    automaticEnabled,
+    frequencyDays,
+    ...(password ? { password } : {}),
+  });
+}
+
+export async function getTrenditDriveAutoBackupStatus(): Promise<TrenditDriveAutoBackupStatus | null> {
+  if (!isNativeAndroid()) return null;
+  return NativeStorage.getDriveAutoBackupStatus();
 }

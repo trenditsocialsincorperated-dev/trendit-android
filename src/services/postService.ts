@@ -11,8 +11,13 @@ import {
   onSnapshot,
   writeBatch,
   increment,
+  runTransaction,
   serverTimestamp,
+  limit,
+  startAfter,
   type Unsubscribe,
+  type QueryDocumentSnapshot,
+  type DocumentData,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { sendSocialNotification } from './notificationService';
@@ -27,40 +32,77 @@ import type {
 } from '@/types';
 import { extractHashtags, toMillisSafe } from '@/utils/formatters';
 
-export function subscribeToFeedPosts(onUpdate: (posts: Post[]) => void): Unsubscribe {
-  const q = query(collection(db, 'posts'), orderBy('createdAt', 'desc'));
+const FEED_PAGE_SIZE = 30;
+
+function mapFeedPost(docSnap: QueryDocumentSnapshot<DocumentData>): Post {
+  const raw = docSnap.data();
+  return {
+    id: docSnap.id,
+    uid: raw.uid || '',
+    displayName: raw.displayName || 'User',
+    handle: raw.handle || 'user',
+    userPhotoURL: raw.userPhotoURL || null,
+    text: raw.text || '',
+    mediaUrl: raw.mediaUrl || null,
+    mediaType: raw.mediaType || null,
+    poll: raw.poll || null,
+    likesCount: Number(raw.likesCount) || 0,
+    likedBy: Array.isArray(raw.likedBy) ? raw.likedBy : [],
+    repliesCount: Number(raw.repliesCount) || 0,
+    sharesCount: Number(raw.sharesCount) || 0,
+    repostOf: raw.repostOf || null,
+    tags: Array.isArray(raw.tags) ? raw.tags : extractHashtags(raw.text || ''),
+    createdAt: raw.createdAt || null,
+  };
+}
+
+export interface FeedPostsPage {
+  posts: Post[];
+  lastDoc: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}
+
+export function subscribeToFeedPosts(
+  onUpdate: (page: FeedPostsPage) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'posts'),
+    orderBy('createdAt', 'desc'),
+    limit(FEED_PAGE_SIZE)
+  );
   return onSnapshot(
     q,
     (snapshot) => {
-      const items: Post[] = [];
-      snapshot.forEach((docSnap) => {
-        const raw = docSnap.data();
-        items.push({
-          id: docSnap.id,
-          uid: raw.uid || '',
-          displayName: raw.displayName || 'User',
-          handle: raw.handle || 'user',
-          userPhotoURL: raw.userPhotoURL || null,
-          text: raw.text || '',
-          mediaUrl: raw.mediaUrl || null,
-          mediaType: raw.mediaType || null,
-          poll: raw.poll || null,
-          likesCount: Number(raw.likesCount) || 0,
-          likedBy: Array.isArray(raw.likedBy) ? raw.likedBy : [],
-          repliesCount: Number(raw.repliesCount) || 0,
-          sharesCount: Number(raw.sharesCount) || 0,
-          repostOf: raw.repostOf || null,
-          tags: Array.isArray(raw.tags) ? raw.tags : extractHashtags(raw.text || ''),
-          createdAt: raw.createdAt || null,
-        });
+      const docs = snapshot.docs;
+      onUpdate({
+        posts: docs.map(mapFeedPost),
+        lastDoc: docs.length ? docs[docs.length - 1] : null,
+        hasMore: docs.length === FEED_PAGE_SIZE,
       });
-      items.sort((a, b) => toMillisSafe(b.createdAt) - toMillisSafe(a.createdAt));
-      onUpdate(items);
     },
     (err) => {
       console.error('Realtime feed listener error:', err);
     }
   );
+}
+
+export async function fetchMoreFeedPosts(
+  cursor: QueryDocumentSnapshot<DocumentData>,
+  pageSize = FEED_PAGE_SIZE
+): Promise<FeedPostsPage> {
+  const q = query(
+    collection(db, 'posts'),
+    orderBy('createdAt', 'desc'),
+    startAfter(cursor),
+    limit(pageSize)
+  );
+  const snapshot = await getDocs(q);
+  const docs = snapshot.docs;
+  return {
+    posts: docs.map(mapFeedPost),
+    lastDoc: docs.length ? docs[docs.length - 1] : cursor,
+    hasMore: docs.length === pageSize,
+  };
 }
 
 export function subscribeToSinglePost(
@@ -380,4 +422,41 @@ export function computeTrendingFromPosts(posts: Post[]): TrendingTopic[] {
   }
 
   return dynamicTopics;
+}
+
+
+/** Idempotent Like action used by Android notification buttons. */
+export async function likePostFromNotification(
+  postId: string,
+  currentUser: UserProfile
+): Promise<void> {
+  if (!postId || !currentUser?.uid) throw new Error('Post or signed-in user is missing.');
+  const postRef = doc(db, 'posts', postId);
+  let likedNow = false;
+  let postOwnerUid = '';
+
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(postRef);
+    if (!snapshot.exists()) throw new Error('This post is no longer available.');
+    const data = snapshot.data();
+    postOwnerUid = String(data.uid || '');
+    const likedBy: string[] = Array.isArray(data.likedBy) ? data.likedBy : [];
+    if (likedBy.includes(currentUser.uid)) return;
+
+    transaction.update(postRef, {
+      likedBy: [...likedBy, currentUser.uid],
+      likesCount: Math.max(0, Number(data.likesCount) || 0) + 1,
+    });
+    likedNow = true;
+  });
+
+  if (likedNow && postOwnerUid && postOwnerUid !== currentUser.uid) {
+    sendSocialNotification({
+      recipientUid: postOwnerUid,
+      sender: currentUser,
+      type: 'like',
+      text: `${currentUser.displayName} liked your post.`,
+      postId,
+    }).catch(() => {});
+  }
 }

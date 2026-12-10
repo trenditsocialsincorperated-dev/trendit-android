@@ -159,7 +159,7 @@ app.post(['/api/social-push', '/.netlify/functions/social-push'], async (req, re
     recipientUid.length > 200 ||
     !text ||
     text.length > 500 ||
-    !['like', 'follow', 'reply', 'comment', 'dm', 'call'].includes(type)
+    !['like', 'follow', 'unfollow', 'post', 'reply', 'comment', 'dm', 'call'].includes(type)
   ) {
     return res.status(400).json({ error: 'Invalid notification details.' });
   }
@@ -197,6 +197,8 @@ app.post(['/api/social-push', '/.netlify/functions/social-push'], async (req, re
     const titleByType: Record<string, string> = {
       like: 'New like on Trendit',
       follow: 'New follower on Trendit',
+      unfollow: 'Someone unfollowed you on Trendit',
+      post: `New post from ${senderName}`,
       reply: 'New reply on Trendit',
       comment: 'New comment on Trendit',
       dm: `New message from ${senderName}`,

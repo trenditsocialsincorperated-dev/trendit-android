@@ -486,6 +486,8 @@ public final class TrenditStoragePlugin extends Plugin {
                 .edit()
                 .putBoolean(PREF_DRIVE_LINKED, true)
                 .apply();
+        DriveBackupWorker.scheduleFromPreferences(getContext());
+        DriveBackupWorker.enqueueBackupNow(getContext());
 
         JSObject response = new JSObject();
         response.put("authorized", true);
@@ -534,6 +536,8 @@ public final class TrenditStoragePlugin extends Plugin {
                     .edit()
                     .putBoolean(PREF_DRIVE_LINKED, true)
                     .apply();
+            DriveBackupWorker.scheduleFromPreferences(getContext());
+            DriveBackupWorker.enqueueBackupNow(getContext());
 
             JSObject response = new JSObject();
             response.put("authorized", true);
@@ -781,17 +785,66 @@ public final class TrenditStoragePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void updateDriveAutoBackupSettings(PluginCall call) {
+        Boolean enabled = call.getBoolean("automaticEnabled");
+        Integer frequency = call.getInt("frequencyDays");
+        String password = call.getString("password");
+
+        if (enabled == null || frequency == null
+                || (frequency != 1 && frequency != 7 && frequency != 30 && frequency != 90)) {
+            call.reject("Choose whether automatic Drive backups are enabled and select 1, 7, 30, or 90 days.");
+            return;
+        }
+
+        boolean linked = getContext().getSharedPreferences(DRIVE_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(PREF_DRIVE_LINKED, false);
+        if (enabled && !linked) {
+            call.reject("Connect Google Drive before enabling automatic cloud backups.");
+            return;
+        }
+
+        try {
+            if (enabled) DriveBackupWorker.savePassword(getContext(), password);
+            else DriveBackupWorker.clearPassword(getContext());
+
+            getContext().getSharedPreferences("trendit_drive_auto_backup", Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("automatic_enabled", enabled)
+                    .putInt("frequency_days", frequency)
+                    .putString("last_error", "")
+                    .putBoolean("requires_authorization", false)
+                    .apply();
+
+            DriveBackupWorker.scheduleFromPreferences(getContext());
+            if (enabled) DriveBackupWorker.enqueueBackupNow(getContext());
+            call.resolve(new JSObject(DriveBackupWorker.statusJson(getContext())));
+        } catch (Exception error) {
+            call.reject(error.getMessage() == null ? "Could not update Drive backup settings." : error.getMessage(), error);
+        }
+    }
+
+    @PluginMethod
+    public void getDriveAutoBackupStatus(PluginCall call) {
+        try {
+            call.resolve(new JSObject(DriveBackupWorker.statusJson(getContext())));
+        } catch (org.json.JSONException error) {
+            call.reject("Could not read automatic Drive backup status.", error);
+        }
+    }
+
+    @PluginMethod
     public void disconnectBackupAccount(PluginCall call) {
         driveAccessToken = null;
 
         getContext()
-                .getSharedPreferences(
-                        DRIVE_PREFS,
-                        Context.MODE_PRIVATE
-                )
+                .getSharedPreferences(DRIVE_PREFS, Context.MODE_PRIVATE)
                 .edit()
                 .remove(PREF_DRIVE_LINKED)
                 .apply();
+        getContext().getSharedPreferences("trendit_drive_auto_backup", Context.MODE_PRIVATE)
+                .edit().putBoolean("automatic_enabled", false).apply();
+        DriveBackupWorker.clearPassword(getContext());
+        DriveBackupWorker.scheduleFromPreferences(getContext());
 
         if (driveClient != null) {
             driveClient.disconnect();

@@ -12,6 +12,7 @@ import {
   getDoc,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -90,18 +91,21 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const connectedAtMsRef = useRef<number | null>(null);
   const historyWrittenRef = useRef<boolean>(false);
   const callDocUnsubRef = useRef<Unsubscribe | null>(null);
-  const stopRingtone = useCallback(() => {
+  const callTimeoutRef = useRef<number | null>(null);
+  const stopRingtone = useCallback((callId?: string) => {
     const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
-    nativePush?.stopIncomingCallAlert?.().catch?.(() => {});
+    nativePush?.stopIncomingCallAlert?.(callId ? { callId } : {}).catch?.(() => {});
   }, []);
 
-  const startRingtone = useCallback((callerName = 'Trendit user') => {
+  const startRingtone = useCallback((callerName = 'Trendit user', callId = '') => {
     const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
-    nativePush?.startIncomingCallAlert?.({ callerName }).catch?.(() => {});
+    nativePush?.startIncomingCallAlert?.({ callerName, callId }).catch?.(() => {});
   }, []);
 
-  const cleanupCallState = useCallback(async () => {
+  const cleanupCallState = useCallback(async (expectedCallId?: string) => {
+    if (expectedCallId && activeCallIdRef.current !== expectedCallId) return;
     stopRingtone();
+    if (callTimeoutRef.current) { clearTimeout(callTimeoutRef.current); callTimeoutRef.current = null; }
     if (callDocUnsubRef.current) {
       callDocUnsubRef.current();
       callDocUnsubRef.current = null;
@@ -148,7 +152,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const data = change.doc.data();
           if (
             !data ||
-            data.status !== 'ringing' ||
+            (data.status !== 'calling' && data.status !== 'ringing') ||
             data.callerUid === userProfile.uid ||
             !data.channel
           ) {
@@ -157,10 +161,46 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           const callId = change.doc.id;
           activeCallIdRef.current = callId;
+          if (data.status === 'calling') {
+            try {
+              await runTransaction(db, async (transaction) => {
+                const callRef = doc(db, 'calls', callId);
+                const latest = await transaction.get(callRef);
+                if (latest.exists() && latest.data().status === 'calling') {
+                  transaction.update(callRef, { status: 'ringing', ringingAt: serverTimestamp() });
+                }
+              });
+            } catch (error) {
+              console.warn('Could not acknowledge incoming call:', error);
+            }
+          }
+
+          // The caller may have cancelled while this listener was acknowledging the call.
+          const latestCall = await getDoc(doc(db, 'calls', callId));
+          if (
+            activeCallIdRef.current !== callId ||
+            !latestCall.exists() ||
+            !['calling', 'ringing'].includes(String(latestCall.data().status))
+          ) {
+            if (activeCallIdRef.current === callId) await cleanupCallState(callId);
+            return;
+          }
+
           connectedAtMsRef.current = null;
           historyWrittenRef.current = false;
 
           const callerProfile = await getUserProfile(data.callerUid);
+          // Profile lookup can take long enough for the caller to cancel. Re-check
+          // the authoritative call document before exposing UI or starting audio.
+          const confirmedCall = await getDoc(doc(db, 'calls', callId));
+          if (
+            activeCallIdRef.current !== callId ||
+            !confirmedCall.exists() ||
+            !['calling', 'ringing'].includes(String(confirmedCall.data().status))
+          ) {
+            if (activeCallIdRef.current === callId) await cleanupCallState(callId);
+            return;
+          }
           setPeerUser(callerProfile);
           setActiveCall({
             id: callId,
@@ -176,7 +216,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setIsIncomingRinging(true);
           setIsCameraOff(data.type !== 'video');
           setCallStatusText(`Incoming ${data.type === 'video' ? 'video' : 'audio'} call...`);
-          startRingtone(callerProfile?.displayName || data.callerName || 'Trendit user');
+          startRingtone(callerProfile?.displayName || data.callerName || 'Trendit user', callId);
 
           // Watch call doc in case caller hangs up before we answer
           if (callDocUnsubRef.current) callDocUnsubRef.current();
@@ -184,7 +224,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             const latest = callSnap.data();
             if (!latest) return;
             if (latest.status === 'ended' || latest.status === 'declined') {
-              cleanupCallState();
+              void cleanupCallState(callId);
             } else if (latest.status === 'accepted') {
               stopRingtone();
               setActiveCall((prev) => (prev ? { ...prev, status: 'accepted' } : prev));
@@ -241,7 +281,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           calleeUid: targetUid,
           type,
           channel,
-          status: 'ringing',
+          status: 'calling',
           createdAt: serverTimestamp(),
         });
 
@@ -252,13 +292,13 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           calleeUid: targetUid,
           type,
           channel,
-          status: 'ringing',
+          status: 'calling',
         });
         setIsIncomingRinging(false);
         setIsMicMuted(false);
         setIsCameraOff(type !== 'video');
         setMinimized(false);
-        setCallStatusText('Ringing...');
+        setCallStatusText('Calling...');
 
         sendSocialNotification({
           recipientUid: targetUid,
@@ -272,6 +312,33 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         callDocUnsubRef.current = onSnapshot(callRef, async (snap) => {
           const data = snap.data();
           if (!data) return;
+
+          if (data.status === 'calling') {
+            setCallStatusText('Calling...');
+          }
+
+          if (data.status === 'ringing') {
+            setActiveCall((prev) => (prev ? { ...prev, status: 'ringing' } : prev));
+            setCallStatusText('Ringing...');
+            if (callTimeoutRef.current) { clearTimeout(callTimeoutRef.current); callTimeoutRef.current = null; }
+          }
+
+          if (data.status === 'unavailable') {
+            setCallStatusText('User is unavailable');
+            if (!historyWrittenRef.current) {
+              historyWrittenRef.current = true;
+              await recordCallHistoryItem({
+                callId,
+                callerUid: userProfile.uid,
+                calleeUid: targetUid,
+                callType: type,
+                callStatus: 'declined',
+                durationSec: 0,
+              }).catch(() => {});
+            }
+            window.setTimeout(() => { cleanupCallState(); }, 2200);
+            return;
+          }
 
           if (data.status === 'declined' || data.status === 'ended') {
             setCallStatusText(data.status === 'declined' ? 'Call declined' : 'Call ended');
@@ -302,6 +369,17 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setCallStatusText('Connected');
           }
         });
+
+        callTimeoutRef.current = window.setTimeout(async () => {
+          try {
+            const latest = await getDoc(callRef);
+            if (latest.exists() && latest.data().status === 'calling') {
+              await updateDoc(callRef, { status: 'unavailable', endedAt: serverTimestamp() });
+            }
+          } catch (error) {
+            console.warn('Could not check unanswered call:', error);
+          }
+        }, 30_000);
 
         const { localVideoTrack: videoTrack } = await agoraEngine.joinChannel(
           channel,

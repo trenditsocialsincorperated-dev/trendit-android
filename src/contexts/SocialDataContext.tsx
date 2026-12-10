@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from './AuthContext';
-import { computeTrendingFromPosts, subscribeToFeedPosts } from '@/services/postService';
+import { computeTrendingFromPosts, fetchMoreFeedPosts, subscribeToFeedPosts } from '@/services/postService';
+import type { QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
 import { subscribeToStories } from '@/services/storyService';
 import { subscribeToNotifications } from '@/services/notificationService';
 import type {
@@ -21,6 +22,9 @@ interface LightboxMedia {
 interface SocialDataContextValue {
   posts: Post[];
   postsLoading: boolean;
+  hasMorePosts: boolean;
+  loadingMorePosts: boolean;
+  loadMorePosts: () => Promise<void>;
   stories: Story[];
   notifications: AppNotification[];
   unreadNotificationsCount: number;
@@ -37,6 +41,9 @@ interface SocialDataContextValue {
 const SocialDataContext = createContext<SocialDataContextValue>({
   posts: [],
   postsLoading: true,
+  hasMorePosts: false,
+  loadingMorePosts: false,
+  loadMorePosts: async () => {},
   stories: [],
   notifications: [],
   unreadNotificationsCount: 0,
@@ -54,6 +61,10 @@ export const SocialDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const { firebaseUser } = useAuth();
   const [posts, setPosts] = useState<Post[]>([]);
   const [postsLoading, setPostsLoading] = useState(true);
+  const [hasMorePosts, setHasMorePosts] = useState(false);
+  const [loadingMorePosts, setLoadingMorePosts] = useState(false);
+  const [feedCursor, setFeedCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const loadedOlderPages = useRef(false);
   const [rawStories, setRawStories] = useState<Story[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
@@ -64,6 +75,9 @@ export const SocialDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   useEffect(() => {
     if (!firebaseUser) {
       setPosts([]);
+      setFeedCursor(null);
+      loadedOlderPages.current = false;
+      setHasMorePosts(false);
       setRawStories([]);
       setNotifications([]);
       setUnreadNotificationsCount(0);
@@ -72,8 +86,16 @@ export const SocialDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     setPostsLoading(true);
-    const unsubPosts = subscribeToFeedPosts((items) => {
-      setPosts(items);
+    const unsubPosts = subscribeToFeedPosts((page) => {
+      const liveIds = new Set(page.posts.map((post) => post.id));
+      setPosts((current) => [
+        ...page.posts,
+        ...current.filter((post) => !liveIds.has(post.id)),
+      ]);
+      if (!loadedOlderPages.current) {
+        setFeedCursor(page.lastDoc);
+        setHasMorePosts(page.hasMore);
+      }
       setPostsLoading(false);
     });
 
@@ -92,6 +114,25 @@ export const SocialDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       unsubNotifs();
     };
   }, [firebaseUser]);
+
+  const loadMorePosts = async () => {
+    if (!feedCursor || !hasMorePosts || loadingMorePosts) return;
+    loadedOlderPages.current = true;
+    setLoadingMorePosts(true);
+    try {
+      const page = await fetchMoreFeedPosts(feedCursor);
+      setPosts((current) => {
+        const existingIds = new Set(current.map((post) => post.id));
+        return [...current, ...page.posts.filter((post) => !existingIds.has(post.id))];
+      });
+      setFeedCursor(page.lastDoc);
+      setHasMorePosts(page.hasMore);
+    } catch (error) {
+      console.error('Could not load older feed posts:', error);
+    } finally {
+      setLoadingMorePosts(false);
+    }
+  };
 
   // Combine dedicated 24h stories with recent visual media highlights from posts if few stories exist
   const stories = useMemo<Story[]>(() => {
@@ -142,6 +183,9 @@ export const SocialDataProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       value={{
         posts,
         postsLoading,
+        hasMorePosts,
+        loadingMorePosts,
+        loadMorePosts,
         stories,
         notifications,
         unreadNotificationsCount,

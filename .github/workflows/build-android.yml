@@ -3,6 +3,9 @@ name: Build Trendit Android APK
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feat/whatsapp-messaging-drive-backup
 
 permissions:
   contents: read
@@ -260,6 +263,9 @@ jobs:
             -keystore "$HOME/.config/.android/debug.keystore" \
             -storepass android \
             -alias AndroidDebugKey
+
+      - name: TypeScript type check
+        run: npm run lint
 
       - name: Build Trendit web application
         run: npm run build

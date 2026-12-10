@@ -1,19 +1,23 @@
 import {
   collection,
   doc,
+  getDoc,
   setDoc,
   addDoc,
+  updateDoc,
   query,
   where,
   orderBy,
   onSnapshot,
   serverTimestamp,
+  Timestamp,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from './firebase';
 import { getUserProfile, checkIsFollowing } from './userService';
 import { sendSocialNotification } from './notificationService';
-import type { CallType, DmMessage, DmThreadSummary, MediaType, UserProfile } from '@/types';
+import type { CallType, DmMessage, DmThreadSummary, FirestoreTimestamp, MediaType, UserProfile } from '@/types';
 import { dmThreadId, toMillisSafe } from '@/utils/formatters';
 import { archiveThreadMessages } from '@/services/trenditStorageService';
 
@@ -83,6 +87,8 @@ export function subscribeToThreadMessages(
           callStatus: d.callStatus,
           durationSec: d.durationSec,
           createdAt: d.createdAt || null,
+          deliveredAt: d.deliveredAt || null,
+          readAt: d.readAt || null,
         });
       });
       // Keep an encrypted on-device snapshot for Trendit's local backup system.
@@ -181,4 +187,206 @@ export async function recordCallHistoryItem(params: {
     durationSec: Math.max(0, Math.round(durationSec || 0)),
     createdAt: serverTimestamp(),
   });
+}
+
+
+/** Live presence uses one expiring lease per browser/WebView session.
+ * This prevents a second signed-in device or tab from marking the user offline.
+ */
+export interface DmPresence {
+  online: boolean;
+  lastSeen?: FirestoreTimestamp;
+  updatedAt?: FirestoreTimestamp;
+}
+
+export interface DmTypingState {
+  isTyping: boolean;
+  updatedAt?: FirestoreTimestamp;
+}
+
+const PRESENCE_LEASE_MS = 90_000;
+
+function getPresenceSessionId(): string {
+  const key = 'trendit_presence_session_id';
+  try {
+    const existing = window.sessionStorage.getItem(key);
+    if (existing) return existing;
+    const created = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `session_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    window.sessionStorage.setItem(key, created);
+    return created;
+  } catch {
+    return `session_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  }
+}
+
+const presenceSessionId = getPresenceSessionId();
+
+export function subscribeToPresence(uid: string, onUpdate: (presence: DmPresence | null) => void): Unsubscribe {
+  let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+  const sessionsRef = collection(db, 'presence', uid, 'sessions');
+  const unsubscribe = onSnapshot(sessionsRef, (snapshot) => {
+    if (expiryTimer) { clearTimeout(expiryTimer); expiryTimer = null; }
+    const sessions = snapshot.docs.map((item) => item.data());
+    const publishCurrentLeaseState = () => {
+      if (expiryTimer) { clearTimeout(expiryTimer); expiryTimer = null; }
+      const now = Date.now();
+      const live = sessions
+        .filter((session) => session.online === true && toMillisSafe(session.expiresAt) > now)
+        .sort((a, b) => toMillisSafe(b.updatedAt) - toMillisSafe(a.updatedAt));
+      if (live.length > 0) {
+        const nextExpiry = Math.min(...live.map((session) => toMillisSafe(session.expiresAt)));
+        expiryTimer = setTimeout(publishCurrentLeaseState, Math.max(0, nextExpiry - Date.now()) + 100);
+        const latestActive = live[0];
+        onUpdate({ online: true, lastSeen: latestActive.lastSeen || latestActive.updatedAt, updatedAt: latestActive.updatedAt });
+        return;
+      }
+      const latestSession = [...sessions].sort(
+        (a, b) => toMillisSafe(b.lastSeen || b.updatedAt) - toMillisSafe(a.lastSeen || a.updatedAt)
+      )[0];
+      onUpdate({ online: false, lastSeen: latestSession?.lastSeen || latestSession?.updatedAt, updatedAt: latestSession?.updatedAt });
+    };
+    publishCurrentLeaseState();
+  }, (error) => {
+    if (expiryTimer) clearTimeout(expiryTimer);
+    expiryTimer = null;
+    console.error('Presence listener error:', { uid, code: error.code, message: error.message });
+    onUpdate(null);
+  });
+  return () => {
+    if (expiryTimer) clearTimeout(expiryTimer);
+    unsubscribe();
+  };
+}
+
+export async function updateOwnPresence(uid: string, online: boolean): Promise<void> {
+  if (!uid) return;
+  const sessionRef = doc(db, 'presence', uid, 'sessions', presenceSessionId);
+  try {
+    await setDoc(sessionRef, {
+      online,
+      lastSeen: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      expiresAt: online
+        ? Timestamp.fromMillis(Date.now() + PRESENCE_LEASE_MS)
+        : serverTimestamp(),
+    }, { merge: true });
+  } catch (error: any) {
+    console.error('Could not update Trendit presence lease:', {
+      uid,
+      online,
+      code: error?.code,
+      message: error?.message || String(error),
+    });
+    throw error;
+  }
+}
+
+export function subscribeToTypingState(
+  threadId: string,
+  peerUid: string,
+  onUpdate: (typing: boolean) => void
+): Unsubscribe {
+  return onSnapshot(doc(db, 'dmThreads', threadId, 'typing', peerUid), (snapshot) => {
+    onUpdate(snapshot.exists() && snapshot.data().isTyping === true);
+  }, (error) => {
+    console.warn('Typing listener error:', error);
+    onUpdate(false);
+  });
+}
+
+export async function updateTypingState(threadId: string, uid: string, isTyping: boolean): Promise<void> {
+  if (!threadId || !uid) return;
+  const ref = doc(db, 'dmThreads', threadId, 'typing', uid);
+  if (isTyping) {
+    await setDoc(ref, { isTyping: true, updatedAt: serverTimestamp() }, { merge: true });
+  } else {
+    await setDoc(ref, { isTyping: false, updatedAt: serverTimestamp() }, { merge: true });
+  }
+}
+
+/** Recipient-only receipt writes. Firestore rules must permit only these two timestamp fields. */
+export async function markThreadMessagesDelivered(
+  threadId: string,
+  messages: DmMessage[],
+  recipientUid: string
+): Promise<void> {
+  const pending = messages.filter((message) =>
+    message.recipientUid === recipientUid && !message.deliveredAt && message.type !== 'call'
+  );
+  await Promise.all(pending.map((message) =>
+    updateDoc(doc(db, 'dmThreads', threadId, 'messages', message.id), {
+      deliveredAt: serverTimestamp(),
+    })
+  ));
+}
+
+export async function markThreadMessagesRead(
+  threadId: string,
+  messages: DmMessage[],
+  recipientUid: string
+): Promise<void> {
+  const unread = messages.filter((message) =>
+    message.recipientUid === recipientUid && !message.readAt && message.type !== 'call'
+  );
+  await Promise.all(unread.map(async (message) => {
+    const ref = doc(db, 'dmThreads', threadId, 'messages', message.id);
+    const updates: Record<string, unknown> = { readAt: serverTimestamp() };
+    if (!message.deliveredAt) updates.deliveredAt = serverTimestamp();
+    await updateDoc(ref, updates);
+  }));
+}
+
+
+/** Replies to an existing conversation from a notification action.
+ * This deliberately skips the new-conversation follow gate, but verifies
+ * that both users already belong to the existing thread.
+ */
+export async function sendDirectMessageReply(
+  sender: UserProfile,
+  recipientUid: string,
+  text: string
+): Promise<void> {
+  const cleanText = text.trim().slice(0, 4000);
+  if (!cleanText || !sender?.uid || !recipientUid || sender.uid === recipientUid) {
+    throw new Error('A valid reply and recipient are required.');
+  }
+
+  const threadId = dmThreadId(sender.uid, recipientUid);
+  const threadRef = doc(db, 'dmThreads', threadId);
+  const threadSnap = await getDoc(threadRef);
+  if (!threadSnap.exists()) {
+    throw new Error('This conversation is no longer available.');
+  }
+
+  const participants = threadSnap.data().participants;
+  if (!Array.isArray(participants) ||
+      !participants.includes(sender.uid) ||
+      !participants.includes(recipientUid)) {
+    throw new Error('You are not a participant in this conversation.');
+  }
+
+  // Commit the reply and thread preview atomically so the notification action
+  // cannot leave a message written while the conversation update remains pending.
+  const messageRef = doc(collection(db, 'dmThreads', threadId, 'messages'));
+  const batch = writeBatch(db);
+  batch.set(messageRef, {
+    senderUid: sender.uid,
+    recipientUid,
+    text: cleanText,
+    createdAt: serverTimestamp(),
+  });
+  batch.update(threadRef, {
+    lastMessage: cleanText,
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+
+  sendSocialNotification({
+    recipientUid,
+    sender,
+    type: 'dm',
+    text: `${sender.displayName} replied: "${cleanText.slice(0, 80)}"`,
+  }).catch(() => {});
 }
