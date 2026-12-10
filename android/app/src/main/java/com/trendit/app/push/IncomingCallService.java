@@ -23,20 +23,30 @@ public class IncomingCallService extends Service {
     private static final String CHANNEL = "trendit_incoming_calls";
     private static final int NOTIFICATION_ID = 7401;
     private Ringtone ringtone;
+    private String activeCallId = "";
 
-    public static void stop(Context context) {
+    public static void stop(Context context) { stop(context, null); }
+
+    public static void stop(Context context, String callId) {
         Intent intent = new Intent(context, IncomingCallService.class);
         intent.setAction(ACTION_STOP);
+        if (callId != null) intent.putExtra("callId", callId);
         context.startService(intent);
     }
 
     @Override public void onCreate() { super.onCreate(); createChannel(); }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) { stopAlert(); return START_NOT_STICKY; }
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            String requestedCallId = intent.getStringExtra("callId");
+            if (requestedCallId == null || requestedCallId.isEmpty() || requestedCallId.equals(activeCallId)) stopAlert();
+            return START_NOT_STICKY;
+        }
         String caller = intent == null ? "Trendit user" : intent.getStringExtra("callerName");
         String callId = intent == null ? "" : intent.getStringExtra("callId");
         if (callId == null) callId = "";
+        if (!activeCallId.isEmpty() && !activeCallId.equals(callId)) stopRingtone();
+        activeCallId = callId;
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent fullScreen = PendingIntent.getActivity(this, 7402, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification notification = new NotificationCompat.Builder(this, CHANNEL)
@@ -89,7 +99,8 @@ public class IncomingCallService extends Service {
     }
 
     private void stopAlert() {
-        if (ringtone != null) { try { ringtone.stop(); } catch (Exception ignored) { } ringtone = null; }
+        stopRingtone();
+        activeCallId = "";
         stopForeground(true);
         stopSelf();
     }
