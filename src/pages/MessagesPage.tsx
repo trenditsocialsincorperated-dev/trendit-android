@@ -52,8 +52,10 @@ import {
 
 function getPresenceLabel(presence?: DmPresence) {
   if (presence?.online) return 'Online';
-  if (!presence?.lastSeen) return 'Offline';
-  const ago = formatTimeAgo(presence.lastSeen);
+  // Older presence sessions may have updatedAt but no lastSeen field.
+  const lastSeen = presence?.lastSeen || presence?.updatedAt;
+  if (!lastSeen) return 'Offline';
+  const ago = formatTimeAgo(lastSeen);
   return ago === 'Just now' ? 'Last seen just now' : `Last seen ${ago} ago`;
 }
 
