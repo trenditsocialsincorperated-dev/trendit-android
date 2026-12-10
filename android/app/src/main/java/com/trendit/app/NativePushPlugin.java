@@ -144,6 +144,8 @@ public class NativePushPlugin extends Plugin {
         intent.setAction(IncomingCallService.ACTION_START);
         String callerName = call.getString("callerName");
         intent.putExtra("callerName", callerName == null ? "Trendit user" : callerName);
+        String callId = call.getString("callId");
+        intent.putExtra("callId", callId == null ? "" : callId);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getContext().startForegroundService(intent);
