@@ -96,9 +96,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     nativePush?.stopIncomingCallAlert?.().catch?.(() => {});
   }, []);
 
-  const startRingtone = useCallback((callerName = 'Trendit user') => {
+  const startRingtone = useCallback((callerName = 'Trendit user', callId = '') => {
     const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
-    nativePush?.startIncomingCallAlert?.({ callerName }).catch?.(() => {});
+    nativePush?.startIncomingCallAlert?.({ callerName, callId }).catch?.(() => {});
   }, []);
 
   const cleanupCallState = useCallback(async () => {
@@ -183,7 +183,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setIsIncomingRinging(true);
           setIsCameraOff(data.type !== 'video');
           setCallStatusText(`Incoming ${data.type === 'video' ? 'video' : 'audio'} call...`);
-          startRingtone(callerProfile?.displayName || data.callerName || 'Trendit user');
+          startRingtone(callerProfile?.displayName || data.callerName || 'Trendit user', callId);
 
           // Watch call doc in case caller hangs up before we answer
           if (callDocUnsubRef.current) callDocUnsubRef.current();
