@@ -92,9 +92,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const historyWrittenRef = useRef<boolean>(false);
   const callDocUnsubRef = useRef<Unsubscribe | null>(null);
   const callTimeoutRef = useRef<number | null>(null);
-  const stopRingtone = useCallback(() => {
+  const stopRingtone = useCallback((callId?: string) => {
     const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
-    nativePush?.stopIncomingCallAlert?.().catch?.(() => {});
+    nativePush?.stopIncomingCallAlert?.(callId ? { callId } : {}).catch?.(() => {});
   }, []);
 
   const startRingtone = useCallback((callerName = 'Trendit user', callId = '') => {
