@@ -12,6 +12,7 @@ import {
   getDoc,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -101,7 +102,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     nativePush?.startIncomingCallAlert?.({ callerName, callId }).catch?.(() => {});
   }, []);
 
-  const cleanupCallState = useCallback(async () => {
+  const cleanupCallState = useCallback(async (expectedCallId?: string) => {
+    if (expectedCallId && activeCallIdRef.current !== expectedCallId) return;
     stopRingtone();
     if (callTimeoutRef.current) { clearTimeout(callTimeoutRef.current); callTimeoutRef.current = null; }
     if (callDocUnsubRef.current) {
@@ -160,10 +162,30 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const callId = change.doc.id;
           activeCallIdRef.current = callId;
           if (data.status === 'calling') {
-            await updateDoc(doc(db, 'calls', callId), { status: 'ringing', ringingAt: serverTimestamp() }).catch((error) => {
+            try {
+              await runTransaction(db, async (transaction) => {
+                const callRef = doc(db, 'calls', callId);
+                const latest = await transaction.get(callRef);
+                if (latest.exists() && latest.data().status === 'calling') {
+                  transaction.update(callRef, { status: 'ringing', ringingAt: serverTimestamp() });
+                }
+              });
+            } catch (error) {
               console.warn('Could not acknowledge incoming call:', error);
-            });
+            }
           }
+
+          // The caller may have cancelled while this listener was acknowledging the call.
+          const latestCall = await getDoc(doc(db, 'calls', callId));
+          if (
+            activeCallIdRef.current !== callId ||
+            !latestCall.exists() ||
+            !['calling', 'ringing'].includes(String(latestCall.data().status))
+          ) {
+            if (activeCallIdRef.current === callId) await cleanupCallState(callId);
+            return;
+          }
+
           connectedAtMsRef.current = null;
           historyWrittenRef.current = false;
 
@@ -191,7 +213,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             const latest = callSnap.data();
             if (!latest) return;
             if (latest.status === 'ended' || latest.status === 'declined') {
-              cleanupCallState();
+              void cleanupCallState(callId);
             } else if (latest.status === 'accepted') {
               stopRingtone();
               setActiveCall((prev) => (prev ? { ...prev, status: 'accepted' } : prev));
