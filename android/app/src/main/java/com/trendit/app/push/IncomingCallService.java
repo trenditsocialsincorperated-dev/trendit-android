@@ -15,6 +15,7 @@ import android.os.IBinder;
 import androidx.core.app.NotificationCompat;
 import com.trendit.app.MainActivity;
 import com.trendit.app.R;
+import org.json.JSONObject;
 
 public class IncomingCallService extends Service {
     public static final String ACTION_START = "com.trendit.app.CALL_ALERT_START";
@@ -34,6 +35,8 @@ public class IncomingCallService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) { stopAlert(); return START_NOT_STICKY; }
         String caller = intent == null ? "Trendit user" : intent.getStringExtra("callerName");
+        String callId = intent == null ? "" : intent.getStringExtra("callId");
+        if (callId == null) callId = "";
         Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent fullScreen = PendingIntent.getActivity(this, 7402, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification notification = new NotificationCompat.Builder(this, CHANNEL)
@@ -42,6 +45,8 @@ public class IncomingCallService extends Service {
             .setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(true)
             .setFullScreenIntent(fullScreen, true).setContentIntent(fullScreen)
+            .addAction(android.R.drawable.ic_menu_call, "Answer", callActionIntent(callId, "answer", 7403))
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", callActionIntent(callId, "decline", 7404))
             .setAutoCancel(false).build();
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         else startForeground(NOTIFICATION_ID, notification);
@@ -49,6 +54,17 @@ public class IncomingCallService extends Service {
         return START_STICKY;
     }
 
+    private PendingIntent callActionIntent(String callId, String action, int requestCode) {
+        Intent intent = new Intent(this, MainActivity.class);
+        intent.setAction("com.trendit.app.CALL_NOTIFICATION_ACTION");
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        JSONObject payload = new JSONObject();
+        try { payload.put("type", "call"); payload.put("callId", callId); }
+        catch (Exception ignored) { }
+        intent.putExtra("trendit_notification_data", payload.toString());
+        intent.putExtra("trendit_action", action);
+        return PendingIntent.getActivity(this, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
     private void createChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager manager = getSystemService(NotificationManager.class);
