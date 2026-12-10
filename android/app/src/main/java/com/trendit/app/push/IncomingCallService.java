@@ -75,6 +75,7 @@ public class IncomingCallService extends Service {
         intent.putExtra("trendit_action", action);
         return PendingIntent.getActivity(this, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
+
     private void createChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationManager manager = getSystemService(NotificationManager.class);
@@ -87,6 +88,7 @@ public class IncomingCallService extends Service {
     }
 
     private void startRingtone() {
+        stopRingtone();
         try {
             Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
             if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
@@ -95,7 +97,19 @@ public class IncomingCallService extends Service {
                 if (Build.VERSION.SDK_INT >= 28) ringtone.setLooping(true);
                 ringtone.play();
             }
-        } catch (Exception ignored) { }
+        } catch (Exception ignored) {
+            ringtone = null;
+        }
+    }
+
+    private void stopRingtone() {
+        Ringtone current = ringtone;
+        ringtone = null;
+        if (current != null) {
+            try {
+                if (current.isPlaying()) current.stop();
+            } catch (Exception ignored) { }
+        }
     }
 
     private void stopAlert() {
@@ -105,6 +119,6 @@ public class IncomingCallService extends Service {
         stopSelf();
     }
 
-    @Override public void onDestroy() { stopAlert(); super.onDestroy(); }
+    @Override public void onDestroy() { stopRingtone(); super.onDestroy(); }
     @Override public IBinder onBind(Intent intent) { return null; }
 }
