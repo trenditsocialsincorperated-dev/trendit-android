@@ -190,6 +190,17 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           historyWrittenRef.current = false;
 
           const callerProfile = await getUserProfile(data.callerUid);
+          // Profile lookup can take long enough for the caller to cancel. Re-check
+          // the authoritative call document before exposing UI or starting audio.
+          const confirmedCall = await getDoc(doc(db, 'calls', callId));
+          if (
+            activeCallIdRef.current !== callId ||
+            !confirmedCall.exists() ||
+            !['calling', 'ringing'].includes(String(confirmedCall.data().status))
+          ) {
+            if (activeCallIdRef.current === callId) await cleanupCallState(callId);
+            return;
+          }
           setPeerUser(callerProfile);
           setActiveCall({
             id: callId,
