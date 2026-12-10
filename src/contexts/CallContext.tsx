@@ -104,7 +104,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const cleanupCallState = useCallback(async (expectedCallId?: string) => {
     if (expectedCallId && activeCallIdRef.current !== expectedCallId) return;
-    stopRingtone();
+    stopRingtone(expectedCallId || activeCallIdRef.current || undefined);
     if (callTimeoutRef.current) { clearTimeout(callTimeoutRef.current); callTimeoutRef.current = null; }
     if (callDocUnsubRef.current) {
       callDocUnsubRef.current();
@@ -226,7 +226,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (latest.status === 'ended' || latest.status === 'declined') {
               void cleanupCallState(callId);
             } else if (latest.status === 'accepted') {
-              stopRingtone();
+              stopRingtone(callId);
               setActiveCall((prev) => (prev ? { ...prev, status: 'accepted' } : prev));
             }
           });
@@ -413,7 +413,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!callId || !userProfile?.uid || !activeCall) return;
 
     try {
-      stopRingtone();
+      stopRingtone(callId);
       setCallStatusText('Connecting...');
 
       const callRef = doc(db, 'calls', callId);
@@ -459,8 +459,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [activeCall, userProfile?.uid, stopRingtone, cleanupCallState, showToast]);
 
   const declineCall = useCallback(async () => {
-    stopRingtone();
     const callId = activeCallIdRef.current;
+    stopRingtone(callId || undefined);
     if (callId) {
       await updateDoc(doc(db, 'calls', callId), {
         status: 'declined',
@@ -472,7 +472,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const endCall = useCallback(async () => {
     const callId = activeCallIdRef.current;
-    stopRingtone();
+    stopRingtone(callId || undefined);
 
     if (callId && userProfile?.uid) {
       try {
