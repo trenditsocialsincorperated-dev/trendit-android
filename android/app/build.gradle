@@ -43,6 +43,7 @@ dependencies {
     implementation 'com.google.firebase:firebase-messaging:24.1.2'
     implementation 'androidx.work:work-runtime:2.10.1'
     implementation 'com.google.android.gms:play-services-auth:21.6.0'
+    implementation 'io.agora.rtc:full-sdk:4.7.1'
 }
 
 apply from: 'capacitor.build.gradle'
