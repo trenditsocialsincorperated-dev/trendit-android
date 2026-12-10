@@ -1,5 +1,5 @@
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
   BrowserRouter,
@@ -14,7 +14,7 @@ import { ThemeProvider } from '@/contexts/ThemeContext';
 import { ToastProvider } from '@/contexts/ToastContext';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { SocialDataProvider } from '@/contexts/SocialDataContext';
-import { CallProvider } from '@/contexts/CallContext';
+import { CallProvider, useCall } from '@/contexts/CallContext';
 import { AppShell } from '@/layouts/AppShell';
 import { AuthPage } from '@/pages/AuthPage';
 import { FeedPage } from '@/pages/FeedPage';
@@ -42,6 +42,7 @@ interface PushTapPayload {
   body?: string;
   action?: 'reply' | 'like' | 'bookmark' | string;
   replyText?: string;
+  callId?: string;
 }
 
 interface NativePushListener {
@@ -58,6 +59,25 @@ const ScrollToTopOnRouteChange: React.FC = () => {
   return null;
 };
 
+const CallNotificationActionHandler: React.FC<{ payload: PushTapPayload | null; onHandled: () => void }> = ({ payload, onHandled }) => {
+  const { activeCall, acceptCall, declineCall } = useCall();
+  const navigate = useNavigate();
+  const handledActionRef = useRef('');
+  useEffect(() => {
+    const action = String(payload?.action || '').toLowerCase();
+    const callId = String(payload?.callId || '').trim();
+    if (String(payload?.type || '').toLowerCase() !== 'call' || !callId || !['answer', 'decline'].includes(action)) return;
+    if (!activeCall || activeCall.id !== callId) return;
+    const key = `${callId}:${action}`;
+    if (handledActionRef.current === key) return;
+    handledActionRef.current = key;
+    onHandled();
+    navigate(`/messages/${encodeURIComponent(activeCall.callerUid)}`);
+    if (action === 'answer') void acceptCall();
+    else void declineCall();
+  }, [payload, activeCall, acceptCall, declineCall, navigate, onHandled]);
+  return null;
+}
 /**
  * Receives notification taps from the Android NativePush bridge.
  *
@@ -166,6 +186,8 @@ const AppRoutes: React.FC = () => {
     const postId = String(pendingPushAction.postId || '').trim();
     const senderUid = String(pendingPushAction.senderUid || '').trim();
 
+    if (type === 'call' && (action === 'answer' || action === 'decline')) return;
+
     if (action) {
       setPendingPushAction(null);
       void (async () => {
@@ -256,6 +278,7 @@ const AppRoutes: React.FC = () => {
   return (
     <SocialDataProvider>
       <CallProvider>
+        <CallNotificationActionHandler payload={pendingPushAction} onHandled={() => setPendingPushAction(null)} />
         <ScrollToTopOnRouteChange />
 
         <Routes>
