@@ -21,7 +21,6 @@ import android.widget.TextView;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
-import androidx.core.content.ContextCompat;
 
 import io.agora.rtc2.RtcEngine;
 import io.agora.rtc2.video.VideoCanvas;
