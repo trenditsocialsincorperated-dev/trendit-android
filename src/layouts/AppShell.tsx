@@ -23,12 +23,12 @@ import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { LightboxModal } from '@/components/ui/LightboxModal';
 import { useCall } from '@/contexts/CallContext';
+import { PostComposer } from '@/components/feed/PostComposer';
+import { RightDiscoverySidebar } from '@/components/navigation/RightDiscoverySidebar';
 
 const CallOverlay = React.lazy(() =>
   import('@/components/call/CallOverlay').then((module) => ({ default: module.CallOverlay }))
 );
-import { PostComposer } from '@/components/feed/PostComposer';
-import { RightDiscoverySidebar } from '@/components/navigation/RightDiscoverySidebar';
 
 export const AppShell: React.FC = () => {
   const location = useLocation();
