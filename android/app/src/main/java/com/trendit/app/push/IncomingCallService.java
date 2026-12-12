@@ -13,7 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
 import androidx.core.app.NotificationCompat;
-import com.trendit.app.MainActivity;
+import com.trendit.app.push.CallActivity;
 import com.trendit.app.R;
 import org.json.JSONObject;
 
@@ -24,6 +24,7 @@ public class IncomingCallService extends Service {
     private static final int NOTIFICATION_ID = 7401;
     private Ringtone ringtone;
     private String activeCallId = "";
+    private String activeCallType = "audio";
 
     public static void stop(Context context) { stop(context, null); }
 
@@ -44,11 +45,19 @@ public class IncomingCallService extends Service {
         }
         String caller = intent == null ? "Trendit user" : intent.getStringExtra("callerName");
         String callId = intent == null ? "" : intent.getStringExtra("callId");
+        String callType = intent == null ? "audio" : intent.getStringExtra("callType");
         if (callId == null) callId = "";
+        activeCallType = "video".equalsIgnoreCase(callType) ? "video" : "audio";
         if (!activeCallId.isEmpty() && !activeCallId.equals(callId)) stopRingtone();
         activeCallId = callId;
-        Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent fullScreen = PendingIntent.getActivity(this, 7402, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent open = new Intent(this, CallActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        open.putExtra("callId", callId);
+        open.putExtra("callerName", caller == null ? "Trendit user" : caller);
+        open.putExtra("callType", activeCallType);
+        open.setAction("com.trendit.app.CALL_SCREEN_OPEN");
+        PendingIntent fullScreen = PendingIntent.getActivity(this, 7402 + Math.abs(callId.hashCode() % 10000),
+            open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification notification = new NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.mipmap.ic_launcher).setContentTitle("Incoming Trendit call")
             .setContentText((caller == null ? "Someone" : caller) + " is calling you")
@@ -65,15 +74,16 @@ public class IncomingCallService extends Service {
     }
 
     private PendingIntent callActionIntent(String callId, String action, int requestCode) {
-        Intent intent = new Intent(this, MainActivity.class);
-        intent.setAction("com.trendit.app.CALL_NOTIFICATION_ACTION");
+        Intent intent = new Intent(this, CallActivity.class);
+        intent.setAction("com.trendit.app.CALL_NOTIFICATION_ACTION." + action);
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
-        JSONObject payload = new JSONObject();
-        try { payload.put("type", "call"); payload.put("callId", callId); }
-        catch (Exception ignored) { }
-        intent.putExtra("trendit_notification_data", payload.toString());
-        intent.putExtra("trendit_action", action);
-        return PendingIntent.getActivity(this, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        intent.putExtra("callId", callId);
+        intent.putExtra("callerName", "Trendit user");
+        intent.putExtra("callType", activeCallType);
+        intent.putExtra("callAction", action);
+        int uniqueRequestCode = requestCode + Math.abs(callId.hashCode() % 10000);
+        return PendingIntent.getActivity(this, uniqueRequestCode, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     private void createChannel() {
@@ -115,6 +125,7 @@ public class IncomingCallService extends Service {
     private void stopAlert() {
         stopRingtone();
         activeCallId = "";
+        activeCallType = "audio";
         stopForeground(true);
         stopSelf();
     }
