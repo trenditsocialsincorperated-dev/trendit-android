@@ -115,7 +115,7 @@ public class CallService extends Service {
             if (!activeCallId.isEmpty() && !requestedCallId.isEmpty()
                     && !activeCallId.equals(requestedCallId)) return START_NOT_STICKY;
             if (activeCallId.isEmpty()) activeCallId = requestedCallId;
-            startAsForeground("Ending call…");
+            startAsForeground("Ending call…", false);
             final String callId = activeCallId;
             executor.execute(() -> endCall(callId, "ended"));
             return START_NOT_STICKY;
@@ -123,14 +123,14 @@ public class CallService extends Service {
 
         if (ACTION_DECLINE.equals(action)) {
             activeCallId = requestedCallId;
-            startAsForeground("Declining call…");
+            startAsForeground("Declining call…", false);
             executor.execute(() -> endCall(activeCallId, "declined"));
             return START_NOT_STICKY;
         }
 
         if (ACTION_ANSWER.equals(action)) {
             activeCallId = requestedCallId;
-            startAsForeground("Connecting call…");
+            startAsForeground("Connecting call…", true);
             executor.execute(() -> answerCall(activeCallId));
             return START_STICKY;
         }
@@ -175,7 +175,7 @@ public class CallService extends Service {
             callerUid = call.callerUid;
             activeCallType = video ? "video" : "audio";
             activeLocalUid = uid;
-            startAsForeground("Connecting call…");
+            startAsForeground("Connecting call…", true);
 
             IRtcEngineEventHandler handler = new IRtcEngineEventHandler() {
                 @Override
@@ -281,13 +281,25 @@ public class CallService extends Service {
         cameraEnabled = true;
     }
 
-    private void startAsForeground(String text) {
+    private void startAsForeground(String text, boolean needsMicrophone) {
         Notification notification = buildNotification(text);
         if (Build.VERSION.SDK_INT >= 34) {
-            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
-                    | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-            if ("video".equals(activeCallType)) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL;
+            if (needsMicrophone) {
+                types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+                if ("video".equals(activeCallType)) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+            }
             startForeground(NOTIFICATION_ID, notification, types);
+        } else if (Build.VERSION.SDK_INT >= 30) {
+            int types = needsMicrophone
+                    ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                    : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
+            if (needsMicrophone && "video".equals(activeCallType)) {
+                types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+            }
+            startForeground(NOTIFICATION_ID, notification, types);
+        } else if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, 0);
         } else {
             startForeground(NOTIFICATION_ID, notification);
         }
