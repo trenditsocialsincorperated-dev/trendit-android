@@ -42,9 +42,11 @@ public final class CallBackendClient {
         public final String channel;
         public final String type;
         public final String status;
-        CallData(String id, String callerUid, String calleeUid, String channel, String type, String status) {
+        public final String updateTime;
+        CallData(String id, String callerUid, String calleeUid, String channel, String type,
+                 String status, String updateTime) {
             this.id = id; this.callerUid = callerUid; this.calleeUid = calleeUid;
-            this.channel = channel; this.type = type; this.status = status;
+            this.channel = channel; this.type = type; this.status = status; this.updateTime = updateTime;
         }
     }
 
@@ -81,10 +83,12 @@ public final class CallBackendClient {
                 stringField(fields, "calleeUid"),
                 stringField(fields, "channel"),
                 stringField(fields, "type"),
-                stringField(fields, "status"));
+                stringField(fields, "status"),
+                document.optString("updateTime", ""));
     }
 
-    public static void setCallStatus(String idToken, String callId, String status) throws Exception {
+    public static void setCallStatus(String idToken, String callId, String status,
+                                     String expectedUpdateTime) throws Exception {
         String documentName = "projects/" + PROJECT_ID + "/databases/(default)/documents/calls/" + callId;
         JSONObject fields = new JSONObject();
         fields.put("status", new JSONObject().put("stringValue", status));
@@ -106,6 +110,11 @@ public final class CallBackendClient {
         JSONObject write = new JSONObject();
         write.put("update", update);
         write.put("updateMask", new JSONObject().put("fieldPaths", fieldPaths));
+        if (expectedUpdateTime == null || expectedUpdateTime.isEmpty()) {
+            throw new Exception("The call changed before the action could be applied.");
+        }
+        // Prevent a late Answer tap from reviving a call that the caller already cancelled.
+        write.put("currentDocument", new JSONObject().put("updateTime", expectedUpdateTime));
 
         JSONObject request = new JSONObject();
         request.put("writes", new JSONArray().put(write));
