@@ -36,8 +36,7 @@ export const AppShell: React.FC = () => {
   const isOnline = useOnlineStatus();
   const { userProfile } = useAuth();
   const { activeCall } = useCall();
-  const showCallOverlay = Boolean(activeCall) &&
-    (!Capacitor.isNativePlatform() || activeCall?.callerUid === userProfile?.uid);
+  const showCallOverlay = Boolean(activeCall) && !Capacitor.isNativePlatform();
   const { isDark, toggleTheme } = useTheme();
   const {
     unreadNotificationsCount,
