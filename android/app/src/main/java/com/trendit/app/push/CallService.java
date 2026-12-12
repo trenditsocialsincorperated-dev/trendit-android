@@ -10,6 +10,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.IBinder;
 import android.util.Log;
 
@@ -45,6 +47,8 @@ public class CallService extends Service {
     private static volatile String activeCallType = "audio";
 
     private ExecutorService executor;
+    private Handler callTimeoutHandler;
+    private Runnable callTimeoutRunnable;
     private String activeCallId = "";
     private String activeIdToken = "";
     private String callerUid = "";
@@ -93,6 +97,7 @@ public class CallService extends Service {
     public void onCreate() {
         super.onCreate();
         executor = Executors.newSingleThreadExecutor();
+        callTimeoutHandler = new Handler(Looper.getMainLooper());
         createNotificationChannel();
     }
 
@@ -126,6 +131,7 @@ public class CallService extends Service {
             if (!activeCallId.isEmpty()
                     && (requestedCallId.isEmpty() || activeCallId.equals(requestedCallId))) {
                 callAccepted = true;
+                clearOutgoingTimeout();
                 broadcastState("connected", "Connected");
                 updateOngoingNotification("Call active");
             }
@@ -139,6 +145,7 @@ public class CallService extends Service {
             String requestedType = intent.getStringExtra("callType");
             activeCallType = "video".equalsIgnoreCase(requestedType) ? "video" : "audio";
             startAsForeground("Calling…", true);
+            scheduleOutgoingTimeout(activeCallId);
             executor.execute(() -> startOutgoingCall(activeCallId));
             return START_STICKY;
         }
@@ -251,6 +258,7 @@ public class CallService extends Service {
             CallBackendClient.CallData latest = CallBackendClient.getCall(session.idToken, callId);
             if ("accepted".equals(latest.status)) {
                 callAccepted = true;
+                clearOutgoingTimeout();
                 broadcastState("connected", "Connected");
                 updateOngoingNotification("Call active");
             } else if ("ended".equals(latest.status) || "declined".equals(latest.status)
@@ -340,6 +348,23 @@ public class CallService extends Service {
         if (joinResult != 0) throw new Exception("Agora could not join the call (code " + joinResult + ").");
     }
 
+    private void scheduleOutgoingTimeout(String callId) {
+        clearOutgoingTimeout();
+        callTimeoutRunnable = () -> {
+            if (isOutgoing && !callAccepted && callId.equals(activeCallId)) {
+                executor.execute(() -> endCall(callId, "unavailable"));
+            }
+        };
+        callTimeoutHandler.postDelayed(callTimeoutRunnable, 45000L);
+    }
+
+    private void clearOutgoingTimeout() {
+        if (callTimeoutHandler != null && callTimeoutRunnable != null) {
+            callTimeoutHandler.removeCallbacks(callTimeoutRunnable);
+        }
+        callTimeoutRunnable = null;
+    }
+
     private void endCall(String callId, String status) {
         try {
             String refreshToken = CallAuthStore.read(getApplicationContext());
@@ -367,6 +392,7 @@ public class CallService extends Service {
     }
 
     private void cleanupEngine() {
+        clearOutgoingTimeout();
         RtcEngine engine = activeEngine;
         activeEngine = null;
         activeLocalUid = 0;
@@ -464,6 +490,7 @@ public class CallService extends Service {
     @Override
     public void onDestroy() {
         cleanupEngine();
+        clearOutgoingTimeout();
         if (executor != null) executor.shutdownNow();
         super.onDestroy();
     }
