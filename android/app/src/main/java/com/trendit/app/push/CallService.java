@@ -52,7 +52,13 @@ public class CallService extends Service {
 
     public static void stopForRemoteEnd(Context context, String callId) {
         // The remote side has already committed the terminal call state.
-        // Stop an existing native engine without starting a new microphone FGS.
+        // Notify the separate call screen, then stop without starting a new microphone FGS.
+        Intent state = new Intent(ACTION_STATE);
+        state.setPackage(context.getPackageName());
+        state.putExtra("callId", callId == null ? "" : callId);
+        state.putExtra("status", "ended");
+        state.putExtra("message", "Call ended");
+        context.sendBroadcast(state);
         context.stopService(new Intent(context, CallService.class));
     }
 
