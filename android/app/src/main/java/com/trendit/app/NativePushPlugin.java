@@ -17,7 +17,6 @@ import com.trendit.app.push.IncomingCallService;
 import com.trendit.app.push.CallAuthStore;
 import com.trendit.app.push.CallActivity;
 import com.trendit.app.push.CallService;
-import androidx.core.content.ContextCompat;
 
 @CapacitorPlugin(name = "NativePush", permissions = {
     @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS })
