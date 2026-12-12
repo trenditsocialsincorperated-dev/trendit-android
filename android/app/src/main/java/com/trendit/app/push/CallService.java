@@ -50,14 +50,9 @@ public class CallService extends Service {
     private boolean cameraEnabled = true;
 
     public static void stopForRemoteEnd(Context context, String callId) {
-        Intent intent = new Intent(context, CallService.class);
-        intent.setAction(ACTION_END);
-        intent.putExtra("callId", callId == null ? "" : callId);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ContextCompat.startForegroundService(context, intent);
-        } else {
-            context.startService(intent);
-        }
+        // The remote side has already committed the terminal call state.
+        // Stop an existing native engine without starting a new microphone FGS.
+        context.stopService(new Intent(context, CallService.class));
     }
 
     public static RtcEngine getActiveEngine() { return activeEngine; }
@@ -169,6 +164,7 @@ public class CallService extends Service {
             callerUid = call.callerUid;
             activeCallType = video ? "video" : "audio";
             activeLocalUid = uid;
+            startAsForeground("Connecting call…");
 
             IRtcEngineEventHandler handler = new IRtcEngineEventHandler() {
                 @Override
@@ -221,6 +217,7 @@ public class CallService extends Service {
             broadcastState("connecting", video ? "Connecting video…" : "Connecting audio…");
         } catch (Exception error) {
             Log.e(TAG, "Could not answer native call " + callId, error);
+            IncomingCallService.stop(getApplicationContext(), callId);
             broadcastState("error", error.getMessage() == null ? "Could not answer the call." : error.getMessage());
             cleanupEngine();
             stopForeground(true);
