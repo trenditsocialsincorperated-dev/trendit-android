@@ -1,6 +1,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import {
   BrowserRouter,
   Navigate,
@@ -85,47 +86,96 @@ const CallNotificationActionHandler: React.FC<{ payload: PushTapPayload | null; 
  * The native plugin retains launch intents until this listener is ready,
  * including notification taps that start Trendit from a closed state.
  */
+const PresenceLifecycle: React.FC = () => {
+  const { firebaseUser } = useAuth();
+  const { activeCall } = useCall();
+  const activeCallRef = useRef(activeCall);
+
+  useEffect(() => {
+    activeCallRef.current = activeCall;
+  }, [activeCall]);
+
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return;
+
+    let appIsActive = document.visibilityState === 'visible';
+    let disposed = false;
+    let nativeStateListener: { remove: () => Promise<void> | void } | null = null;
+
+    const hasActiveCall = () => {
+      const status = activeCallRef.current?.status;
+      return status === 'calling' || status === 'ringing' || status === 'accepted';
+    };
+    const publishPresence = (online = appIsActive || hasActiveCall()) => {
+      updateOwnPresence(uid, online).catch((error) => {
+        console.error('Trendit presence update failed:', {
+          uid,
+          online,
+          error,
+        });
+      });
+    };
+    const onVisibilityChange = () => {
+      appIsActive = document.visibilityState === 'visible';
+      publishPresence();
+    };
+    const onPageHide = () => {
+      appIsActive = false;
+      publishPresence(hasActiveCall());
+    };
+
+    publishPresence();
+    const heartbeat = window.setInterval(() => {
+      if (appIsActive || hasActiveCall()) publishPresence(true);
+    }, 30000);
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', onVisibilityChange);
+    window.addEventListener('focus', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+
+    if (Capacitor.isNativePlatform()) {
+      CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        appIsActive = isActive;
+        publishPresence();
+      }).then((listener) => {
+        if (disposed) void listener.remove();
+        else nativeStateListener = listener;
+      }).catch((error) => {
+        console.warn('Could not subscribe to native app-state changes:', error);
+      });
+    }
+
+    return () => {
+      disposed = true;
+      window.clearInterval(heartbeat);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', onVisibilityChange);
+      window.removeEventListener('focus', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+      if (nativeStateListener) void nativeStateListener.remove();
+      publishPresence(hasActiveCall());
+    };
+  }, [firebaseUser?.uid]);
+
+  useEffect(() => {
+    if (activeCall?.id) {
+      updateOwnPresence(firebaseUser?.uid || '', true).catch((error) => {
+        console.warn('Could not keep presence active during a call:', error);
+      });
+    }
+  }, [activeCall?.id, activeCall?.status, firebaseUser?.uid]);
+
+  return null;
+};
+
 const AppRoutes: React.FC = () => {
   const { firebaseUser, userProfile, bookmarkedIds, toggleBookmark, loading } = useAuth();
   const { showToast } = useToast();
   const navigate = useNavigate();
   const [pendingPushAction, setPendingPushAction] =
     useState<PushTapPayload | null>(null);
-
-  // Keep presence accurate across the whole app, not only while the chat page is open.
-  useEffect(() => {
-    const uid = firebaseUser?.uid;
-    if (!uid) return;
-    const updateVisibilityPresence = () => {
-      const visible = document.visibilityState === 'visible';
-      updateOwnPresence(uid, visible).catch((error) => {
-        console.error('Trendit presence heartbeat failed:', error);
-      });
-    };
-    const markOffline = () => {
-      updateOwnPresence(uid, false).catch((error) => {
-        console.warn('Could not close Trendit presence session cleanly:', error);
-      });
-    };
-
-    updateVisibilityPresence();
-    const heartbeat = window.setInterval(() => {
-      if (document.visibilityState === 'visible') updateVisibilityPresence();
-    }, 30000);
-    document.addEventListener('visibilitychange', updateVisibilityPresence);
-    window.addEventListener('pageshow', updateVisibilityPresence);
-    window.addEventListener('focus', updateVisibilityPresence);
-    window.addEventListener('pagehide', markOffline);
-
-    return () => {
-      window.clearInterval(heartbeat);
-      document.removeEventListener('visibilitychange', updateVisibilityPresence);
-      window.removeEventListener('pageshow', updateVisibilityPresence);
-      window.removeEventListener('focus', updateVisibilityPresence);
-      window.removeEventListener('pagehide', markOffline);
-      markOffline();
-    };
-  }, [firebaseUser?.uid]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -278,6 +328,7 @@ const AppRoutes: React.FC = () => {
   return (
     <SocialDataProvider>
       <CallProvider>
+        <PresenceLifecycle />
         <CallNotificationActionHandler payload={pendingPushAction} onHandled={() => setPendingPushAction(null)} />
         <ScrollToTopOnRouteChange />
 
