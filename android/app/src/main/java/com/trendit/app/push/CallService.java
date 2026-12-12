@@ -49,7 +49,7 @@ public class CallService extends Service {
     private ExecutorService executor;
     private Handler callTimeoutHandler;
     private Runnable callTimeoutRunnable;
-    private volatile String activeCallId = "";
+    private static volatile String activeCallId = "";
     private String activeIdToken = "";
     private String callerUid = "";
     private String callerName = "Trendit call";
@@ -60,6 +60,9 @@ public class CallService extends Service {
     private boolean cameraEnabled = true;
 
     public static void stopForRemoteEnd(Context context, String callId) {
+        // Ignore stale terminal pushes for a different call.
+        if (activeCallId != null && !activeCallId.isEmpty()
+                && callId != null && !callId.isEmpty() && !activeCallId.equals(callId)) return;
         // The remote side has already committed the terminal call state.
         // Notify the separate call screen, then stop without starting a new microphone FGS.
         Intent state = new Intent(ACTION_STATE);
@@ -129,12 +132,13 @@ public class CallService extends Service {
         }
 
         if (ACTION_REMOTE_ACCEPTED.equals(action)) {
-            if (!activeCallId.isEmpty()
-                    && (requestedCallId.isEmpty() || activeCallId.equals(requestedCallId))) {
-                callAccepted = true;
-                clearOutgoingTimeout();
-                broadcastState("connected", "Connected");
-                updateOngoingNotification("Call active");
+            if (!activeCallId.isEmpty()) {
+                if (requestedCallId.isEmpty() || activeCallId.equals(requestedCallId)) {
+                    callAccepted = true;
+                    clearOutgoingTimeout();
+                    broadcastState("connected", "Connected");
+                    updateOngoingNotification("Call active");
+                }
                 return START_STICKY;
             }
             stopSelf(startId);
@@ -142,6 +146,8 @@ public class CallService extends Service {
         }
 
         if (ACTION_OUTGOING.equals(action)) {
+            if (!activeCallId.isEmpty() && !requestedCallId.isEmpty()
+                    && !activeCallId.equals(requestedCallId)) return START_STICKY;
             serviceStopping = false;
             activeCallId = requestedCallId;
             isOutgoing = true;
@@ -166,6 +172,8 @@ public class CallService extends Service {
         }
 
         if (ACTION_DECLINE.equals(action)) {
+            if (!activeCallId.isEmpty() && !requestedCallId.isEmpty()
+                    && !activeCallId.equals(requestedCallId)) return START_STICKY;
             serviceStopping = true;
             activeCallId = requestedCallId;
             startAsForeground("Declining call…", false);
@@ -174,6 +182,8 @@ public class CallService extends Service {
         }
 
         if (ACTION_ANSWER.equals(action)) {
+            if (!activeCallId.isEmpty() && !requestedCallId.isEmpty()
+                    && !activeCallId.equals(requestedCallId)) return START_STICKY;
             serviceStopping = false;
             activeCallId = requestedCallId;
             isOutgoing = false;
@@ -539,6 +549,7 @@ public class CallService extends Service {
         cleanupEngine();
         clearOutgoingTimeout();
         if (executor != null) executor.shutdown();
+        activeCallId = "";
         super.onDestroy();
     }
 
