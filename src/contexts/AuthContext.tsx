@@ -58,7 +58,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const unsubAuth = onIdTokenChanged(auth, async (user) => {
       // Keep a Keystore-encrypted refresh token available to Android's native
       // call service, so notification answers do not depend on WebView startup.
-      if (Capacitor.isNativePlatform()) {
+      if (Capacitor.getPlatform() === 'android') {
         const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
         if (user?.refreshToken) {
           nativePush?.storeCallSession?.({ refreshToken: user.refreshToken }).catch((error: unknown) => {
