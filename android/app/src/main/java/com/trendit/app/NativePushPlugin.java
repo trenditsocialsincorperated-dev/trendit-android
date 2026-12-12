@@ -164,8 +164,10 @@ public class NativePushPlugin extends Plugin {
     @PluginMethod
     public void startNativeOutgoingCall(PluginCall call) {
         String callId = call.getString("callId");
-        String callerName = call.getString("callerName", "Trendit call");
-        String callType = call.getString("callType", "audio");
+        String callerName = call.getString("callerName");
+        String callType = call.getString("callType");
+        if (callerName == null || callerName.trim().isEmpty()) callerName = "Trendit call";
+        if (callType == null || callType.trim().isEmpty()) callType = "audio";
         if (callId == null || callId.trim().isEmpty()) {
             call.reject("A call ID is required.");
             return;
