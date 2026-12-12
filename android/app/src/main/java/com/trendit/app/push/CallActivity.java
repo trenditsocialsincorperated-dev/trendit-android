@@ -278,7 +278,7 @@ public class CallActivity extends Activity {
         videoContainer.addView(local, localParams);
 
         if (remoteUid > 0) {
-            android.view.SurfaceView remote = RtcEngine.CreateRendererView(this);
+            android.view.SurfaceView remote = new android.view.SurfaceView(this);
             engine.setupRemoteVideo(new VideoCanvas(remote, VideoCanvas.RENDER_MODE_HIDDEN, remoteUid));
             FrameLayout.LayoutParams remoteParams = new FrameLayout.LayoutParams(-1, -1);
             videoContainer.addView(remote, remoteParams);
