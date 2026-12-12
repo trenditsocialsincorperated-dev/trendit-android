@@ -236,6 +236,7 @@ public class CallService extends Service {
             broadcastState("connecting", video ? "Connecting video…" : "Connecting audio…");
         } catch (Exception error) {
             Log.e(TAG, "Could not answer native call " + callId, error);
+            if (!serviceStopping) markCallFailed(callId, false);
             IncomingCallService.stop(getApplicationContext(), callId);
             broadcastState("error", error.getMessage() == null ? "Could not answer the call." : error.getMessage());
             cleanupEngine();
@@ -287,6 +288,7 @@ public class CallService extends Service {
             }
         } catch (Exception error) {
             Log.e(TAG, "Could not start native outgoing call " + callId, error);
+            if (!serviceStopping) markCallFailed(callId, true);
             broadcastState("error", error.getMessage() == null ? "Could not start the call." : error.getMessage());
             cleanupEngine();
             stopForeground(true);
@@ -418,6 +420,36 @@ public class CallService extends Service {
                 stopForeground(true);
                 stopSelf();
             }
+        }
+    }
+
+    private void markCallFailed(String callId, boolean outgoing) {
+        try {
+            String refreshToken = CallAuthStore.read(getApplicationContext());
+            if (refreshToken == null || refreshToken.isEmpty()) return;
+            CallBackendClient.Session session = CallBackendClient.refreshSession(refreshToken);
+            CallAuthStore.save(getApplicationContext(), session.refreshToken);
+            CallBackendClient.CallData call = CallBackendClient.getCall(session.idToken, callId);
+            String recipientUid;
+            if (outgoing && session.uid.equals(call.callerUid)) {
+                recipientUid = call.calleeUid;
+            } else if (!outgoing && session.uid.equals(call.calleeUid)) {
+                recipientUid = call.callerUid;
+            } else {
+                return;
+            }
+
+            String nextStatus;
+            if ("accepted".equals(call.status)) nextStatus = "ended";
+            else if ("calling".equals(call.status) || "ringing".equals(call.status)) {
+                nextStatus = outgoing ? "unavailable" : "declined";
+            } else {
+                return;
+            }
+            CallBackendClient.setCallStatus(session.idToken, callId, nextStatus, call.updateTime);
+            CallBackendClient.sendCallStatusPush(session.idToken, recipientUid, callId, nextStatus);
+        } catch (Exception error) {
+            Log.w(TAG, "Could not close a failed native call cleanly.", error);
         }
     }
 
