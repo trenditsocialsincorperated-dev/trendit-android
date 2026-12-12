@@ -120,7 +120,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (expectedCallId && activeCallIdRef.current !== expectedCallId) return;
     const callIdToStop = expectedCallId || activeCallIdRef.current || undefined;
     stopRingtone(callIdToStop);
-    if (Capacitor.isNativePlatform() && callIdToStop) {
+    if (Capacitor.getPlatform() === 'android' && callIdToStop) {
       const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
       nativePush?.stopNativeCall?.({ callId: callIdToStop }).catch?.(() => {});
     }
@@ -401,7 +401,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }, 30_000);
 
-        if (Capacitor.isNativePlatform()) {
+        if (Capacitor.getPlatform() === 'android') {
           const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
           if (!nativePush?.startNativeOutgoingCall) {
             throw new Error('Native calling is unavailable. Please restart Trendit and try again.');
