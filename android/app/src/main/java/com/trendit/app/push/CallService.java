@@ -134,8 +134,10 @@ public class CallService extends Service {
                 clearOutgoingTimeout();
                 broadcastState("connected", "Connected");
                 updateOngoingNotification("Call active");
+                return START_STICKY;
             }
-            return START_STICKY;
+            stopSelf(startId);
+            return START_NOT_STICKY;
         }
 
         if (ACTION_OUTGOING.equals(action)) {
@@ -352,7 +354,7 @@ public class CallService extends Service {
         clearOutgoingTimeout();
         callTimeoutRunnable = () -> {
             if (isOutgoing && !callAccepted && callId.equals(activeCallId)) {
-                executor.execute(() -> endCall(callId, "unavailable"));
+                executor.execute(() -> timeoutOutgoingCall(callId));
             }
         };
         callTimeoutHandler.postDelayed(callTimeoutRunnable, 45000L);
@@ -363,6 +365,40 @@ public class CallService extends Service {
             callTimeoutHandler.removeCallbacks(callTimeoutRunnable);
         }
         callTimeoutRunnable = null;
+    }
+
+    private void timeoutOutgoingCall(String callId) {
+        try {
+            String refreshToken = CallAuthStore.read(getApplicationContext());
+            if (refreshToken == null || refreshToken.isEmpty()) throw new Exception("Call session expired.");
+            CallBackendClient.Session session = CallBackendClient.refreshSession(refreshToken);
+            CallAuthStore.save(getApplicationContext(), session.refreshToken);
+            CallBackendClient.CallData call = CallBackendClient.getCall(session.idToken, callId);
+            if (!session.uid.equals(call.callerUid)) throw new Exception("Call owner changed.");
+            if ("accepted".equals(call.status)) {
+                callAccepted = true;
+                clearOutgoingTimeout();
+                broadcastState("connected", "Connected");
+                updateOngoingNotification("Call active");
+                return;
+            }
+            if ("calling".equals(call.status) || "ringing".equals(call.status)) {
+                CallBackendClient.setCallStatus(session.idToken, callId, "unavailable", call.updateTime);
+                CallBackendClient.sendCallStatusPush(session.idToken, call.calleeUid, callId, "unavailable");
+                broadcastState("unavailable", "No answer");
+            } else {
+                broadcastState(call.status, "Call " + call.status);
+            }
+        } catch (Exception error) {
+            Log.w(TAG, "Native outgoing call timeout check failed.", error);
+            broadcastState("error", "Could not confirm whether the call was answered.");
+        } finally {
+            if (!callAccepted) {
+                cleanupEngine();
+                stopForeground(true);
+                stopSelf();
+            }
+        }
     }
 
     private void endCall(String callId, String status) {
