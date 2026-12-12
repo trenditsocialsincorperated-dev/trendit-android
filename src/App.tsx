@@ -68,7 +68,6 @@ const ScrollToTopOnRouteChange: React.FC = () => {
 
 const CallNotificationActionHandler: React.FC<{ payload: PushTapPayload | null; onHandled: () => void }> = ({ payload, onHandled }) => {
   const { activeCall, acceptCall, declineCall } = useCall();
-  const navigate = useNavigate();
   const handledActionRef = useRef('');
   useEffect(() => {
     const action = String(payload?.action || '').toLowerCase();
@@ -79,10 +78,11 @@ const CallNotificationActionHandler: React.FC<{ payload: PushTapPayload | null; 
     if (handledActionRef.current === key) return;
     handledActionRef.current = key;
     onHandled();
-    navigate(`/messages/${encodeURIComponent(activeCall.callerUid)}`);
+    // Keep the user on their current app screen. The call overlay is global;
+    // opening Messages here needlessly loads the chat route during call setup.
     if (action === 'answer') void acceptCall();
     else void declineCall();
-  }, [payload, activeCall, acceptCall, declineCall, navigate, onHandled]);
+  }, [payload, activeCall, acceptCall, declineCall, onHandled]);
   return null;
 }
 /**
