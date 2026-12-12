@@ -208,7 +208,10 @@ public class CallService extends Service {
             activeEngine = RtcEngine.create(getApplicationContext(), credentials.appId, handler);
             activeEngine.setChannelProfile(Constants.CHANNEL_PROFILE_COMMUNICATION);
             activeEngine.enableAudio();
-            if (video) activeEngine.enableVideo();
+            if (video) {
+                activeEngine.enableVideo();
+                activeEngine.startPreview();
+            }
             activeEngine.setEnableSpeakerphone(true);
 
             ChannelMediaOptions options = new ChannelMediaOptions();
