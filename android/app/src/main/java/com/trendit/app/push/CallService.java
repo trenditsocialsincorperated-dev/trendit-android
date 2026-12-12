@@ -223,7 +223,12 @@ public class CallService extends Service {
             int joinResult = activeEngine.joinChannel(credentials.token, call.channel, uid, options);
             if (joinResult != 0) throw new Exception("Agora could not join the call (code " + joinResult + ").");
 
-            CallBackendClient.setCallStatus(session.idToken, callId, "accepted");
+            CallBackendClient.CallData latestCall = CallBackendClient.getCall(session.idToken, callId);
+            if (!session.uid.equals(latestCall.calleeUid)
+                    || (!"calling".equals(latestCall.status) && !"ringing".equals(latestCall.status))) {
+                throw new Exception("The caller cancelled or the call was answered elsewhere.");
+            }
+            CallBackendClient.setCallStatus(session.idToken, callId, "accepted", latestCall.updateTime);
             CallBackendClient.sendCallStatusPush(session.idToken, call.callerUid, callId, "accepted");
             broadcastState("connecting", video ? "Connecting video…" : "Connecting audio…");
         } catch (Exception error) {
@@ -246,7 +251,7 @@ public class CallService extends Service {
                 if (session.uid.equals(call.calleeUid)
                         && ("calling".equals(call.status) || "ringing".equals(call.status)
                         || "accepted".equals(call.status))) {
-                    CallBackendClient.setCallStatus(session.idToken, callId, status);
+                    CallBackendClient.setCallStatus(session.idToken, callId, status, call.updateTime);
                     CallBackendClient.sendCallStatusPush(session.idToken, call.callerUid, callId, status);
                 }
             }
