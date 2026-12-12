@@ -408,7 +408,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
           await nativePush.startNativeOutgoingCall({
             callId,
-            callerName: userProfile.displayName,
+            callerName: targetProfile?.displayName || 'Trendit user',
             callType: type,
           });
         } else {
