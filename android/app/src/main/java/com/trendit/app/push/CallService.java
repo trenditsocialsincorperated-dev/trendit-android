@@ -175,6 +175,7 @@ public class CallService extends Service {
         if (ACTION_DECLINE.equals(action)) {
             if (!activeCallId.isEmpty() && !requestedCallId.isEmpty()
                     && !activeCallId.equals(requestedCallId)) return START_STICKY;
+            IncomingCallService.stop(getApplicationContext(), requestedCallId);
             serviceStopping = true;
             activeCallId = requestedCallId;
             startAsForeground("Declining call…", false);
@@ -186,6 +187,7 @@ public class CallService extends Service {
         if (ACTION_ANSWER.equals(action)) {
             if (!activeCallId.isEmpty() && !requestedCallId.isEmpty()
                     && !activeCallId.equals(requestedCallId)) return START_STICKY;
+            IncomingCallService.stop(getApplicationContext(), requestedCallId);
             serviceStopping = false;
             activeCallId = requestedCallId;
             isOutgoing = false;
