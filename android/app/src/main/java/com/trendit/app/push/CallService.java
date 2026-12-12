@@ -166,6 +166,7 @@ public class CallService extends Service {
                     && !activeCallId.equals(requestedCallId)) return START_NOT_STICKY;
             if (activeCallId.isEmpty()) activeCallId = requestedCallId;
             startAsForeground("Ending call…", false);
+            cleanupEngine();
             final String callId = activeCallId;
             executor.execute(() -> endCall(callId, "ended"));
             return START_NOT_STICKY;
@@ -177,6 +178,7 @@ public class CallService extends Service {
             serviceStopping = true;
             activeCallId = requestedCallId;
             startAsForeground("Declining call…", false);
+            cleanupEngine();
             executor.execute(() -> endCall(activeCallId, "declined"));
             return START_NOT_STICKY;
         }
