@@ -17,17 +17,23 @@ import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { SocialDataProvider } from '@/contexts/SocialDataContext';
 import { CallProvider, useCall } from '@/contexts/CallContext';
 import { AppShell } from '@/layouts/AppShell';
-import { AuthPage } from '@/pages/AuthPage';
-import { FeedPage } from '@/pages/FeedPage';
-import { ExplorePage } from '@/pages/ExplorePage';
-import { ReelsPage } from '@/pages/ReelsPage';
-import { PostDetailPage } from '@/pages/PostDetailPage';
-import { MessagesPage } from '@/pages/MessagesPage';
-import { NotificationsPage } from '@/pages/NotificationsPage';
-import { BookmarksPage } from '@/pages/BookmarksPage';
-import { ProfilePage } from '@/pages/ProfilePage';
-import { SettingsPage } from '@/pages/SettingsPage';
-import { SupportPage } from '@/pages/SupportPage';
+const AuthPage = React.lazy(() => import('@/pages/AuthPage').then((module) => ({ default: module.AuthPage })));
+const FeedPage = React.lazy(() => import('@/pages/FeedPage').then((module) => ({ default: module.FeedPage })));
+const ExplorePage = React.lazy(() => import('@/pages/ExplorePage').then((module) => ({ default: module.ExplorePage })));
+const ReelsPage = React.lazy(() => import('@/pages/ReelsPage').then((module) => ({ default: module.ReelsPage })));
+const PostDetailPage = React.lazy(() => import('@/pages/PostDetailPage').then((module) => ({ default: module.PostDetailPage })));
+const MessagesPage = React.lazy(() => import('@/pages/MessagesPage').then((module) => ({ default: module.MessagesPage })));
+const NotificationsPage = React.lazy(() => import('@/pages/NotificationsPage').then((module) => ({ default: module.NotificationsPage })));
+const BookmarksPage = React.lazy(() => import('@/pages/BookmarksPage').then((module) => ({ default: module.BookmarksPage })));
+const ProfilePage = React.lazy(() => import('@/pages/ProfilePage').then((module) => ({ default: module.ProfilePage })));
+const SettingsPage = React.lazy(() => import('@/pages/SettingsPage').then((module) => ({ default: module.SettingsPage })));
+const SupportPage = React.lazy(() => import('@/pages/SupportPage').then((module) => ({ default: module.SupportPage })));
+
+const RouteLoading: React.FC = () => (
+  <div className="min-h-[45vh] flex items-center justify-center text-slate-500">
+    <Loader2 className="h-6 w-6 animate-spin text-violet-500" />
+  </div>
+);
 import { useToast } from '@/contexts/ToastContext';
 import { sendDirectMessageReply } from '@/services/dmService';
 import { likePostFromNotification } from '@/services/postService';
@@ -319,9 +325,11 @@ const AppRoutes: React.FC = () => {
 
   if (!firebaseUser) {
     return (
-      <Routes>
-        <Route path="*" element={<AuthPage />} />
-      </Routes>
+      <React.Suspense fallback={<RouteLoading />}>
+        <Routes>
+          <Route path="*" element={<AuthPage />} />
+        </Routes>
+      </React.Suspense>
     );
   }
 
@@ -332,6 +340,7 @@ const AppRoutes: React.FC = () => {
         <CallNotificationActionHandler payload={pendingPushAction} onHandled={() => setPendingPushAction(null)} />
         <ScrollToTopOnRouteChange />
 
+        <React.Suspense fallback={<RouteLoading />}>
         <Routes>
           <Route element={<AppShell />}>
             <Route path="/" element={<FeedPage />} />
@@ -349,6 +358,7 @@ const AppRoutes: React.FC = () => {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
+        </React.Suspense>
       </CallProvider>
     </SocialDataProvider>
   );
