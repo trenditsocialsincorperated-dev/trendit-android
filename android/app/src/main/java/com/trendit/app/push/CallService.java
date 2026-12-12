@@ -147,6 +147,7 @@ public class CallService extends Service {
             }
 
             CallBackendClient.Session session = CallBackendClient.refreshSession(refreshToken);
+            CallAuthStore.save(getApplicationContext(), session.refreshToken);
             CallBackendClient.CallData call = CallBackendClient.getCall(session.idToken, callId);
             if (!session.uid.equals(call.calleeUid)) throw new Exception("This call belongs to a different account.");
             if (!"calling".equals(call.status) && !"ringing".equals(call.status)) {
@@ -240,6 +241,7 @@ public class CallService extends Service {
             String refreshToken = CallAuthStore.read(getApplicationContext());
             if (refreshToken != null && !refreshToken.isEmpty() && callId != null && !callId.isEmpty()) {
                 CallBackendClient.Session session = CallBackendClient.refreshSession(refreshToken);
+                CallAuthStore.save(getApplicationContext(), session.refreshToken);
                 CallBackendClient.CallData call = CallBackendClient.getCall(session.idToken, callId);
                 if (session.uid.equals(call.calleeUid)
                         && ("calling".equals(call.status) || "ringing".equals(call.status)
