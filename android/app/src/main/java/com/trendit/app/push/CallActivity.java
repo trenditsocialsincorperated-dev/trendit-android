@@ -273,6 +273,7 @@ public class CallActivity extends Activity {
         local.setZOrderMediaOverlay(true);
         engine.setupLocalVideo(new VideoCanvas(local, VideoCanvas.RENDER_MODE_HIDDEN,
                 CallService.getActiveLocalUid()));
+        engine.startPreview();
         FrameLayout.LayoutParams localParams = new FrameLayout.LayoutParams(dp(110), dp(150), Gravity.RIGHT | Gravity.TOP);
         videoContainer.addView(local, localParams);
 
