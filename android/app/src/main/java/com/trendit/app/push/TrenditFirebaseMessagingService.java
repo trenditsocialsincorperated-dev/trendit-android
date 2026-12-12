@@ -15,7 +15,8 @@ public class TrenditFirebaseMessagingService extends FirebaseMessagingService {
             if (
                 "ended".equals(callAction) ||
                 "declined".equals(callAction) ||
-                "accepted".equals(callAction)
+                "accepted".equals(callAction) ||
+                "unavailable".equals(callAction)
             ) {
                 IncomingCallService.stop(this, message.getData().get("callId"));
                 if ("accepted".equals(callAction)) {
