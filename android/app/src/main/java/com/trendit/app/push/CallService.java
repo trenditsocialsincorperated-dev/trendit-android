@@ -66,6 +66,13 @@ public class CallService extends Service {
         context.stopService(new Intent(context, CallService.class));
     }
 
+    public static void notifyRemoteAccepted(Context context, String callId) {
+        Intent intent = new Intent(context, CallService.class);
+        intent.setAction(ACTION_REMOTE_ACCEPTED);
+        intent.putExtra("callId", callId == null ? "" : callId);
+        context.startService(intent);
+    }
+
     public static RtcEngine getActiveEngine() { return activeEngine; }
     public static int getActiveLocalUid() { return activeLocalUid; }
     public static String getActiveCallType() { return activeCallType; }
@@ -116,7 +123,8 @@ public class CallService extends Service {
         }
 
         if (ACTION_REMOTE_ACCEPTED.equals(action)) {
-            if (activeCallId.isEmpty() || requestedCallId.isEmpty() || activeCallId.equals(requestedCallId)) {
+            if (!activeCallId.isEmpty()
+                    && (requestedCallId.isEmpty() || activeCallId.equals(requestedCallId))) {
                 callAccepted = true;
                 broadcastState("connected", "Connected");
                 updateOngoingNotification("Call active");
@@ -409,6 +417,7 @@ public class CallService extends Service {
         open.putExtra("callId", activeCallId);
         open.putExtra("callerName", callerName);
         open.putExtra("callType", activeCallType);
+        open.putExtra("callDirection", isOutgoing ? "outgoing" : "incoming");
         PendingIntent content = PendingIntent.getActivity(this, 7411, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Intent end = new Intent(this, CallService.class);
