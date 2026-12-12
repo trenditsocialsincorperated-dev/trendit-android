@@ -142,6 +142,7 @@ public class CallService extends Service {
         }
 
         if (ACTION_OUTGOING.equals(action)) {
+            serviceStopping = false;
             activeCallId = requestedCallId;
             isOutgoing = true;
             callAccepted = false;
@@ -154,6 +155,7 @@ public class CallService extends Service {
         }
 
         if (ACTION_END.equals(action)) {
+            serviceStopping = true;
             if (!activeCallId.isEmpty() && !requestedCallId.isEmpty()
                     && !activeCallId.equals(requestedCallId)) return START_NOT_STICKY;
             if (activeCallId.isEmpty()) activeCallId = requestedCallId;
@@ -164,6 +166,7 @@ public class CallService extends Service {
         }
 
         if (ACTION_DECLINE.equals(action)) {
+            serviceStopping = true;
             activeCallId = requestedCallId;
             startAsForeground("Declining call…", false);
             executor.execute(() -> endCall(activeCallId, "declined"));
@@ -171,6 +174,7 @@ public class CallService extends Service {
         }
 
         if (ACTION_ANSWER.equals(action)) {
+            serviceStopping = false;
             activeCallId = requestedCallId;
             isOutgoing = false;
             callAccepted = false;
@@ -209,7 +213,7 @@ public class CallService extends Service {
 
             // Apply acceptance only if the call document is still the version we inspected.
             CallBackendClient.CallData latest = CallBackendClient.getCall(session.idToken, callId);
-            if (!session.uid.equals(latest.calleeUid)
+            if (serviceStopping || !session.uid.equals(latest.calleeUid)
                     || (!"calling".equals(latest.status) && !"ringing".equals(latest.status))) {
                 throw new Exception("The caller cancelled or the call was answered elsewhere.");
             }
