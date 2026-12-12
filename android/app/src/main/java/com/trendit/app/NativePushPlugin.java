@@ -15,6 +15,9 @@ import com.getcapacitor.annotation.Permission;
 import com.google.firebase.messaging.FirebaseMessaging;
 import com.trendit.app.push.IncomingCallService;
 import com.trendit.app.push.CallAuthStore;
+import com.trendit.app.push.CallActivity;
+import com.trendit.app.push.CallService;
+import androidx.core.content.ContextCompat;
 
 @CapacitorPlugin(name = "NativePush", permissions = {
     @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS })
@@ -156,6 +159,33 @@ public class NativePushPlugin extends Plugin {
     @PluginMethod
     public void clearCallSession(PluginCall call) {
         CallAuthStore.clear(getContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void startNativeOutgoingCall(PluginCall call) {
+        String callId = call.getString("callId");
+        String callerName = call.getString("callerName", "Trendit call");
+        String callType = call.getString("callType", "audio");
+        if (callId == null || callId.trim().isEmpty()) {
+            call.reject("A call ID is required.");
+            return;
+        }
+
+        Intent activity = new Intent(getContext(), CallActivity.class);
+        activity.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        activity.putExtra("callId", callId);
+        activity.putExtra("callerName", callerName);
+        activity.putExtra("callType", callType);
+        activity.putExtra("callDirection", "outgoing");
+        activity.setAction("com.trendit.app.CALL_SCREEN_OUTGOING");
+        getContext().startActivity(activity);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void stopNativeCall(PluginCall call) {
+        CallService.stopForRemoteEnd(getContext(), call.getString("callId"));
         call.resolve();
     }
 
