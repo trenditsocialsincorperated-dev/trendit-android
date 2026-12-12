@@ -93,9 +93,7 @@ export function subscribeToThreadMessages(
       });
       // Keep an encrypted on-device snapshot for Trendit's local backup system.
       // Firebase remains the live sync source in this first storage milestone.
-      archiveThreadMessages(threadId, msgs).catch((error) => {
-        console.warn('Trendit encrypted local message archive failed:', error);
-      });
+      scheduleThreadArchive(threadId, msgs);
       onUpdate(msgs);
     },
     (err) => {
@@ -197,6 +195,8 @@ export interface DmPresence {
   online: boolean;
   lastSeen?: FirestoreTimestamp;
   updatedAt?: FirestoreTimestamp;
+  /** True when Firestore could not provide a reliable presence result. */
+  unavailable?: boolean;
 }
 
 export interface DmTypingState {
@@ -221,7 +221,26 @@ function getPresenceSessionId(): string {
   }
 }
 
+
 const presenceSessionId = getPresenceSessionId();
+
+// Firestore can emit several snapshots while receipts and thread metadata settle.
+// Coalesce encrypted full-thread archives so every tiny update does not trigger
+// another JSON serialization, native bridge call, AES-GCM operation and disk sync.
+const threadArchiveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const ARCHIVE_DEBOUNCE_MS = 1200;
+
+function scheduleThreadArchive(threadId: string, messages: DmMessage[]): void {
+  const previous = threadArchiveTimers.get(threadId);
+  if (previous) clearTimeout(previous);
+  const timer = setTimeout(() => {
+    threadArchiveTimers.delete(threadId);
+    void archiveThreadMessages(threadId, messages).catch((error) => {
+      console.warn('Trendit encrypted local message archive failed:', error);
+    });
+  }, ARCHIVE_DEBOUNCE_MS);
+  threadArchiveTimers.set(threadId, timer);
+}
 
 export function subscribeToPresence(uid: string, onUpdate: (presence: DmPresence | null) => void): Unsubscribe {
   let expiryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -252,7 +271,8 @@ export function subscribeToPresence(uid: string, onUpdate: (presence: DmPresence
     if (expiryTimer) clearTimeout(expiryTimer);
     expiryTimer = null;
     console.error('Presence listener error:', { uid, code: error.code, message: error.message });
-    onUpdate(null);
+    // Do not turn a Firestore permission/network failure into a false Offline state.
+    onUpdate({ online: false, unavailable: true });
   });
   return () => {
     if (expiryTimer) clearTimeout(expiryTimer);
