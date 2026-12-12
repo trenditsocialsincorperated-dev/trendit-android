@@ -21,7 +21,20 @@ import {
 } from 'firebase/firestore';
 import type { IAgoraRTCRemoteUser, ICameraVideoTrack } from 'agora-rtc-sdk-ng';
 import { db } from '@/services/firebase';
-import { agoraEngine } from '@/services/agoraService';
+
+type AgoraEngineInstance = typeof import('@/services/agoraService').agoraEngine;
+let loadedAgoraEngine: AgoraEngineInstance | null = null;
+let agoraEngineLoad: Promise<AgoraEngineInstance> | null = null;
+
+function loadAgoraEngine(): Promise<AgoraEngineInstance> {
+  if (!agoraEngineLoad) {
+    agoraEngineLoad = import('@/services/agoraService').then(({ agoraEngine }) => {
+      loadedAgoraEngine = agoraEngine;
+      return agoraEngine;
+    });
+  }
+  return agoraEngineLoad;
+}
 import { checkIsFollowing, getUserProfile } from '@/services/userService';
 import { recordCallHistoryItem } from '@/services/dmService';
 import { sendSocialNotification, sendCallStatusPush } from '@/services/notificationService';
@@ -110,7 +123,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       callDocUnsubRef.current();
       callDocUnsubRef.current = null;
     }
-    await agoraEngine.leaveChannel();
+    if (loadedAgoraEngine) await loadedAgoraEngine.leaveChannel();
     activeCallIdRef.current = null;
     connectedAtMsRef.current = null;
     historyWrittenRef.current = false;
@@ -381,7 +394,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }, 30_000);
 
-        const { localVideoTrack: videoTrack } = await agoraEngine.joinChannel(
+        const engine = await loadAgoraEngine();
+        const { localVideoTrack: videoTrack } = await engine.joinChannel(
           channel,
           userProfile.uid,
           type,
@@ -426,7 +440,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const callType: CallType = data.type === 'video' ? 'video' : 'audio';
-      const { localVideoTrack: videoTrack } = await agoraEngine.joinChannel(
+      const engine = await loadAgoraEngine();
+      const { localVideoTrack: videoTrack } = await engine.joinChannel(
         data.channel,
         userProfile.uid,
         callType,
@@ -518,19 +533,22 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const toggleMic = useCallback(async () => {
     const nextMuted = !isMicMuted;
-    await agoraEngine.setMicMuted(nextMuted);
+    const engine = await loadAgoraEngine();
+    await engine.setMicMuted(nextMuted);
     setIsMicMuted(nextMuted);
   }, [isMicMuted]);
 
   const toggleCamera = useCallback(async () => {
     const nextOff = !isCameraOff;
-    const track = await agoraEngine.setCameraEnabled(!nextOff);
+    const engine = await loadAgoraEngine();
+    const track = await engine.setCameraEnabled(!nextOff);
     setLocalVideoTrack(track);
     setIsCameraOff(nextOff);
   }, [isCameraOff]);
 
   const flipCamera = useCallback(async () => {
-    const switched = await agoraEngine.switchCamera();
+    const engine = await loadAgoraEngine();
+    const switched = await engine.switchCamera();
     if (!switched) {
       showToast('No secondary camera detected on this device.', 'info');
     }
