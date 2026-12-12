@@ -14,6 +14,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.google.firebase.messaging.FirebaseMessaging;
 import com.trendit.app.push.IncomingCallService;
+import com.trendit.app.push.CallAuthStore;
 
 @CapacitorPlugin(name = "NativePush", permissions = {
     @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS })
@@ -136,6 +137,26 @@ public class NativePushPlugin extends Plugin {
             intent.removeExtra(EXTRA_NOTIFICATION_DATA);
             intent.removeExtra("trendit_action");
         }
+    }
+
+    @PluginMethod
+    public void storeCallSession(PluginCall call) {
+        String refreshToken = call.getString("refreshToken");
+        try {
+            CallAuthStore.save(getContext(), refreshToken);
+            JSObject result = new JSObject();
+            result.put("stored", true);
+            call.resolve(result);
+        } catch (Exception error) {
+            android.util.Log.e("TrenditNativePush", "Could not store native call session", error);
+            call.reject("Could not securely prepare background calling.", error);
+        }
+    }
+
+    @PluginMethod
+    public void clearCallSession(PluginCall call) {
+        CallAuthStore.clear(getContext());
+        call.resolve();
     }
 
     @PluginMethod
