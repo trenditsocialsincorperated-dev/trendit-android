@@ -29,7 +29,10 @@ public final class CallBackendClient {
     public static final class Session {
         public final String idToken;
         public final String uid;
-        Session(String idToken, String uid) { this.idToken = idToken; this.uid = uid; }
+        public final String refreshToken;
+        Session(String idToken, String uid, String refreshToken) {
+            this.idToken = idToken; this.uid = uid; this.refreshToken = refreshToken;
+        }
     }
 
     public static final class CallData {
@@ -58,8 +61,11 @@ public final class CallBackendClient {
                 "POST", null, body, "application/x-www-form-urlencoded");
         String idToken = json.optString("id_token", "");
         String uid = json.optString("user_id", "");
-        if (idToken.isEmpty() || uid.isEmpty()) throw new Exception("Firebase did not refresh the native call session.");
-        return new Session(idToken, uid);
+        String rotatedRefreshToken = json.optString("refresh_token", refreshToken);
+        if (idToken.isEmpty() || uid.isEmpty() || rotatedRefreshToken.isEmpty()) {
+            throw new Exception("Firebase did not refresh the native call session.");
+        }
+        return new Session(idToken, uid, rotatedRefreshToken);
     }
 
     public static CallData getCall(String idToken, String callId) throws Exception {
