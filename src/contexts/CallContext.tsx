@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import React, {
   createContext,
   useCallback,
@@ -117,7 +118,12 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const cleanupCallState = useCallback(async (expectedCallId?: string) => {
     if (expectedCallId && activeCallIdRef.current !== expectedCallId) return;
-    stopRingtone(expectedCallId || activeCallIdRef.current || undefined);
+    const callIdToStop = expectedCallId || activeCallIdRef.current || undefined;
+    stopRingtone(callIdToStop);
+    if (Capacitor.isNativePlatform() && callIdToStop) {
+      const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
+      nativePush?.stopNativeCall?.({ callId: callIdToStop }).catch?.(() => {});
+    }
     if (callTimeoutRef.current) { clearTimeout(callTimeoutRef.current); callTimeoutRef.current = null; }
     if (callDocUnsubRef.current) {
       callDocUnsubRef.current();
@@ -240,6 +246,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
               void cleanupCallState(callId);
             } else if (latest.status === 'accepted') {
               stopRingtone(callId);
+              if (!connectedAtMsRef.current) connectedAtMsRef.current = Date.now();
               setActiveCall((prev) => (prev ? { ...prev, status: 'accepted' } : prev));
             }
           });
@@ -394,25 +401,36 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }, 30_000);
 
-        const engine = await loadAgoraEngine();
-        const { localVideoTrack: videoTrack } = await engine.joinChannel(
-          channel,
-          userProfile.uid,
-          type,
-          {
-            onRemoteUsersChanged: (users) => setRemoteUsers([...users]),
-            onConnectionStateChange: (state) => {
-              if (state === 'CONNECTED' && connectedAtMsRef.current) {
-                setCallStatusText('Connected');
-              } else if (state === 'RECONNECTING') {
-                setCallStatusText('Reconnecting...');
-              }
-            },
-            onError: (msg) => showToast(msg, 'error'),
+        if (Capacitor.isNativePlatform()) {
+          const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
+          if (!nativePush?.startNativeOutgoingCall) {
+            throw new Error('Native calling is unavailable. Please restart Trendit and try again.');
           }
-        );
-
-        setLocalVideoTrack(videoTrack);
+          await nativePush.startNativeOutgoingCall({
+            callId,
+            callerName: userProfile.displayName,
+            callType: type,
+          });
+        } else {
+          const engine = await loadAgoraEngine();
+          const { localVideoTrack: videoTrack } = await engine.joinChannel(
+            channel,
+            userProfile.uid,
+            type,
+            {
+              onRemoteUsersChanged: (users) => setRemoteUsers([...users]),
+              onConnectionStateChange: (state) => {
+                if (state === 'CONNECTED' && connectedAtMsRef.current) {
+                  setCallStatusText('Connected');
+                } else if (state === 'RECONNECTING') {
+                  setCallStatusText('Reconnecting...');
+                }
+              },
+              onError: (msg) => showToast(msg, 'error'),
+            }
+          );
+          setLocalVideoTrack(videoTrack);
+        }
       } catch (err: any) {
         console.error('Start call failed:', err);
         showToast(err?.message || 'Could not start call. Check microphone/camera permissions.', 'error');
