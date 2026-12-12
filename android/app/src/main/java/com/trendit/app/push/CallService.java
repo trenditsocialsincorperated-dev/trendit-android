@@ -1,0 +1,343 @@
+package com.trendit.app.push;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.IBinder;
+import android.util.Log;
+
+import androidx.core.app.NotificationCompat;
+import androidx.core.content.ContextCompat;
+
+import com.trendit.app.R;
+
+import io.agora.rtc2.ChannelMediaOptions;
+import io.agora.rtc2.Constants;
+import io.agora.rtc2.IRtcEngineEventHandler;
+import io.agora.rtc2.RtcEngine;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class CallService extends Service {
+    public static final String ACTION_ANSWER = "com.trendit.app.NATIVE_CALL_ANSWER";
+    public static final String ACTION_DECLINE = "com.trendit.app.NATIVE_CALL_DECLINE";
+    public static final String ACTION_END = "com.trendit.app.NATIVE_CALL_END";
+    public static final String ACTION_TOGGLE_MIC = "com.trendit.app.NATIVE_CALL_TOGGLE_MIC";
+    public static final String ACTION_TOGGLE_CAMERA = "com.trendit.app.NATIVE_CALL_TOGGLE_CAMERA";
+    public static final String ACTION_STATE = "com.trendit.app.NATIVE_CALL_STATE";
+
+    private static final String TAG = "TrenditCallService";
+    private static final String CHANNEL_ID = "trendit_active_calls";
+    private static final int NOTIFICATION_ID = 7410;
+
+    private static volatile RtcEngine activeEngine;
+    private static volatile int activeLocalUid;
+    private static volatile String activeCallType = "audio";
+
+    private ExecutorService executor;
+    private String activeCallId = "";
+    private String activeIdToken = "";
+    private String callerUid = "";
+    private boolean muted;
+    private boolean cameraEnabled = true;
+
+    public static void stopForRemoteEnd(Context context, String callId) {
+        Intent intent = new Intent(context, CallService.class);
+        intent.setAction(ACTION_END);
+        intent.putExtra("callId", callId == null ? "" : callId);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ContextCompat.startForegroundService(context, intent);
+        } else {
+            context.startService(intent);
+        }
+    }
+
+    public static RtcEngine getActiveEngine() { return activeEngine; }
+    public static int getActiveLocalUid() { return activeLocalUid; }
+    public static String getActiveCallType() { return activeCallType; }
+
+    public static void toggleMicrophone(Context context) {
+        Intent intent = new Intent(context, CallService.class);
+        intent.setAction(ACTION_TOGGLE_MIC);
+        context.startService(intent);
+    }
+
+    public static void toggleCamera(Context context) {
+        Intent intent = new Intent(context, CallService.class);
+        intent.setAction(ACTION_TOGGLE_CAMERA);
+        context.startService(intent);
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        executor = Executors.newSingleThreadExecutor();
+        createNotificationChannel();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null) return START_NOT_STICKY;
+        String action = intent.getAction();
+        String requestedCallId = intent.getStringExtra("callId");
+        if (requestedCallId == null) requestedCallId = "";
+
+        if (ACTION_TOGGLE_MIC.equals(action)) {
+            muted = !muted;
+            RtcEngine engine = activeEngine;
+            if (engine != null) engine.muteLocalAudioStream(muted);
+            broadcastState("connected", muted ? "Microphone muted" : "Microphone on");
+            updateOngoingNotification(muted ? "Call active · Microphone muted" : "Call active");
+            return START_STICKY;
+        }
+
+        if (ACTION_TOGGLE_CAMERA.equals(action)) {
+            cameraEnabled = !cameraEnabled;
+            RtcEngine engine = activeEngine;
+            if (engine != null) engine.muteLocalVideoStream(!cameraEnabled);
+            broadcastState("connected", cameraEnabled ? "Camera on" : "Camera off");
+            return START_STICKY;
+        }
+
+        if (ACTION_END.equals(action)) {
+            if (!activeCallId.isEmpty() && !requestedCallId.isEmpty()
+                    && !activeCallId.equals(requestedCallId)) return START_NOT_STICKY;
+            if (activeCallId.isEmpty()) activeCallId = requestedCallId;
+            startAsForeground("Ending call…");
+            final String callId = activeCallId;
+            executor.execute(() -> endCall(callId, "ended"));
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_DECLINE.equals(action)) {
+            activeCallId = requestedCallId;
+            startAsForeground("Declining call…");
+            executor.execute(() -> endCall(activeCallId, "declined"));
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_ANSWER.equals(action)) {
+            activeCallId = requestedCallId;
+            startAsForeground("Connecting call…");
+            executor.execute(() -> answerCall(activeCallId));
+            return START_STICKY;
+        }
+
+        return START_NOT_STICKY;
+    }
+
+    private void answerCall(String callId) {
+        try {
+            String refreshToken = CallAuthStore.read(getApplicationContext());
+            if (refreshToken == null || refreshToken.isEmpty()) {
+                throw new Exception("Open Trendit and sign in once before answering calls.");
+            }
+
+            CallBackendClient.Session session = CallBackendClient.refreshSession(refreshToken);
+            CallBackendClient.CallData call = CallBackendClient.getCall(session.idToken, callId);
+            if (!session.uid.equals(call.calleeUid)) throw new Exception("This call belongs to a different account.");
+            if (!"calling".equals(call.status) && !"ringing".equals(call.status)) {
+                throw new Exception("This call is no longer available.");
+            }
+            if (call.channel.isEmpty() || call.callerUid.isEmpty()) {
+                throw new Exception("The incoming call details are incomplete.");
+            }
+
+            boolean video = "video".equalsIgnoreCase(call.type);
+            if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                throw new Exception("Microphone permission is required to answer.");
+            }
+            if (video && ContextCompat.checkSelfPermission(this, android.Manifest.permission.CAMERA)
+                    != PackageManager.PERMISSION_GRANTED) {
+                throw new Exception("Camera permission is required to answer this video call.");
+            }
+
+            int uid = CallBackendClient.agoraUidForFirebaseUid(session.uid);
+            CallBackendClient.AgoraCredentials credentials =
+                    CallBackendClient.getAgoraCredentials(call.channel, uid);
+
+            activeIdToken = session.idToken;
+            callerUid = call.callerUid;
+            activeCallType = video ? "video" : "audio";
+            activeLocalUid = uid;
+
+            IRtcEngineEventHandler handler = new IRtcEngineEventHandler() {
+                @Override
+                public void onJoinChannelSuccess(String channel, int joinedUid, int elapsed) {
+                    broadcastState("connected", "Connected");
+                    updateOngoingNotification("Call active");
+                }
+
+                @Override
+                public void onUserJoined(int remoteUid, int elapsed) {
+                    Intent state = new Intent(ACTION_STATE);
+                    state.setPackage(getPackageName());
+                    state.putExtra("callId", activeCallId);
+                    state.putExtra("status", "remote-joined");
+                    state.putExtra("remoteUid", remoteUid);
+                    sendBroadcast(state);
+                }
+
+                @Override
+                public void onUserOffline(int remoteUid, int reason) {
+                    broadcastState("remote-left", "The other person left the call.");
+                }
+
+                @Override
+                public void onError(int err) {
+                    broadcastState("error", "Agora call error " + err);
+                    Log.e(TAG, "Agora engine error: " + err);
+                }
+            };
+
+            activeEngine = RtcEngine.create(getApplicationContext(), credentials.appId, handler);
+            activeEngine.setChannelProfile(Constants.CHANNEL_PROFILE_COMMUNICATION);
+            activeEngine.enableAudio();
+            if (video) activeEngine.enableVideo();
+            activeEngine.setEnableSpeakerphone(true);
+
+            ChannelMediaOptions options = new ChannelMediaOptions();
+            options.clientRoleType = Constants.CLIENT_ROLE_BROADCASTER;
+            options.channelProfile = Constants.CHANNEL_PROFILE_COMMUNICATION;
+            options.publishMicrophoneTrack = true;
+            options.publishCameraTrack = video;
+            options.autoSubscribeAudio = true;
+            options.autoSubscribeVideo = true;
+
+            int joinResult = activeEngine.joinChannel(credentials.token, call.channel, uid, options);
+            if (joinResult != 0) throw new Exception("Agora could not join the call (code " + joinResult + ").");
+
+            CallBackendClient.setCallStatus(session.idToken, callId, "accepted");
+            CallBackendClient.sendCallStatusPush(session.idToken, call.callerUid, callId, "accepted");
+            broadcastState("connecting", video ? "Connecting video…" : "Connecting audio…");
+        } catch (Exception error) {
+            Log.e(TAG, "Could not answer native call " + callId, error);
+            broadcastState("error", error.getMessage() == null ? "Could not answer the call." : error.getMessage());
+            cleanupEngine();
+            stopForeground(true);
+            stopSelf();
+        }
+    }
+
+    private void endCall(String callId, String status) {
+        try {
+            String refreshToken = CallAuthStore.read(getApplicationContext());
+            if (refreshToken != null && !refreshToken.isEmpty() && callId != null && !callId.isEmpty()) {
+                CallBackendClient.Session session = CallBackendClient.refreshSession(refreshToken);
+                CallBackendClient.CallData call = CallBackendClient.getCall(session.idToken, callId);
+                if (session.uid.equals(call.calleeUid)
+                        && ("calling".equals(call.status) || "ringing".equals(call.status)
+                        || "accepted".equals(call.status))) {
+                    CallBackendClient.setCallStatus(session.idToken, callId, status);
+                    CallBackendClient.sendCallStatusPush(session.idToken, call.callerUid, callId, status);
+                }
+            }
+        } catch (Exception error) {
+            Log.w(TAG, "Native call status update failed.", error);
+        } finally {
+            cleanupEngine();
+            IncomingCallService.stop(getApplicationContext(), callId);
+            broadcastState(status, "Call " + status);
+            stopForeground(true);
+            stopSelf();
+        }
+    }
+
+    private void cleanupEngine() {
+        RtcEngine engine = activeEngine;
+        activeEngine = null;
+        activeLocalUid = 0;
+        activeCallType = "audio";
+        if (engine != null) {
+            try { engine.leaveChannel(); } catch (Exception ignored) {}
+            try { RtcEngine.destroy(); } catch (Exception ignored) {}
+        }
+        activeIdToken = "";
+        callerUid = "";
+        muted = false;
+        cameraEnabled = true;
+    }
+
+    private void startAsForeground(String text) {
+        Notification notification = buildNotification(text);
+        if (Build.VERSION.SDK_INT >= 34) {
+            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+                    | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            if ("video".equals(activeCallType)) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+            startForeground(NOTIFICATION_ID, notification, types);
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
+    }
+
+    private void updateOngoingNotification(String text) {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) manager.notify(NOTIFICATION_ID, buildNotification(text));
+    }
+
+    private Notification buildNotification(String text) {
+        Intent open = new Intent(this, CallActivity.class);
+        open.putExtra("callId", activeCallId);
+        open.putExtra("callerName", "Trendit call");
+        PendingIntent content = PendingIntent.getActivity(this, 7411, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent end = new Intent(this, CallService.class);
+        end.setAction(ACTION_END);
+        end.putExtra("callId", activeCallId);
+        PendingIntent endPending = PendingIntent.getService(this, 7412, end,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("Trendit call")
+                .setContentText(text)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setContentIntent(content)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "End", endPending)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .build();
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null && manager.getNotificationChannel(CHANNEL_ID) == null) {
+                NotificationChannel channel = new NotificationChannel(
+                        CHANNEL_ID, "Active calls", NotificationManager.IMPORTANCE_HIGH);
+                channel.setDescription("Ongoing Trendit calls");
+                channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                manager.createNotificationChannel(channel);
+            }
+        }
+    }
+
+    private void broadcastState(String status, String message) {
+        Intent intent = new Intent(ACTION_STATE);
+        intent.setPackage(getPackageName());
+        intent.putExtra("callId", activeCallId);
+        intent.putExtra("status", status);
+        intent.putExtra("message", message);
+        sendBroadcast(intent);
+    }
+
+    @Override
+    public void onDestroy() {
+        cleanupEngine();
+        if (executor != null) executor.shutdownNow();
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) { return null; }
+}
