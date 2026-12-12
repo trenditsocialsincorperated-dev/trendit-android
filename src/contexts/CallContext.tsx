@@ -340,7 +340,6 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (data.status === 'ringing') {
             setActiveCall((prev) => (prev ? { ...prev, status: 'ringing' } : prev));
             setCallStatusText('Ringing...');
-            if (callTimeoutRef.current) { clearTimeout(callTimeoutRef.current); callTimeoutRef.current = null; }
           }
 
           if (data.status === 'unavailable') {
@@ -383,8 +382,9 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             return;
           }
 
-          if (data.status === 'accepted' && !connectedAtMsRef.current) {
-            connectedAtMsRef.current = Date.now();
+          if (data.status === 'accepted') {
+            if (callTimeoutRef.current) { clearTimeout(callTimeoutRef.current); callTimeoutRef.current = null; }
+            if (!connectedAtMsRef.current) connectedAtMsRef.current = Date.now();
             setActiveCall((prev) => (prev ? { ...prev, status: 'accepted' } : prev));
             setCallStatusText('Connected');
           }
@@ -392,14 +392,21 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         callTimeoutRef.current = window.setTimeout(async () => {
           try {
-            const latest = await getDoc(callRef);
-            if (latest.exists() && latest.data().status === 'calling') {
-              await updateDoc(callRef, { status: 'unavailable', endedAt: serverTimestamp() });
+            const shouldNotifyUnavailable = await runTransaction(db, async (transaction) => {
+              const latest = await transaction.get(callRef);
+              if (!latest.exists() || !['calling', 'ringing'].includes(String(latest.data().status))) {
+                return false;
+              }
+              transaction.update(callRef, { status: 'unavailable', endedAt: serverTimestamp() });
+              return true;
+            });
+            if (shouldNotifyUnavailable) {
+              await sendCallStatusPush(targetUid, callId, 'unavailable').catch(() => {});
             }
           } catch (error) {
             console.warn('Could not check unanswered call:', error);
           }
-        }, 30_000);
+        }, 45_000);
 
         if (Capacitor.getPlatform() === 'android') {
           const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
