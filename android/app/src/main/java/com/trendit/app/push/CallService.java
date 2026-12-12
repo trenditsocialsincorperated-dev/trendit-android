@@ -46,6 +46,7 @@ public class CallService extends Service {
     private String activeCallId = "";
     private String activeIdToken = "";
     private String callerUid = "";
+    private String callerName = "Trendit call";
     private boolean muted;
     private boolean cameraEnabled = true;
 
@@ -84,6 +85,8 @@ public class CallService extends Service {
         String action = intent.getAction();
         String requestedCallId = intent.getStringExtra("callId");
         if (requestedCallId == null) requestedCallId = "";
+        String requestedCallerName = intent.getStringExtra("callerName");
+        if (requestedCallerName != null && !requestedCallerName.trim().isEmpty()) callerName = requestedCallerName;
 
         if (ACTION_TOGGLE_MIC.equals(action)) {
             muted = !muted;
@@ -130,6 +133,7 @@ public class CallService extends Service {
     }
 
     private void answerCall(String callId) {
+        IncomingCallService.stop(getApplicationContext(), callId);
         try {
             String refreshToken = CallAuthStore.read(getApplicationContext());
             if (refreshToken == null || refreshToken.isEmpty()) {
@@ -284,7 +288,8 @@ public class CallService extends Service {
     private Notification buildNotification(String text) {
         Intent open = new Intent(this, CallActivity.class);
         open.putExtra("callId", activeCallId);
-        open.putExtra("callerName", "Trendit call");
+        open.putExtra("callerName", callerName);
+        open.putExtra("callType", activeCallType);
         PendingIntent content = PendingIntent.getActivity(this, 7411, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Intent end = new Intent(this, CallService.class);
@@ -295,7 +300,7 @@ public class CallService extends Service {
 
         return new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("Trendit call")
+                .setContentTitle(callerName)
                 .setContentText(text)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
