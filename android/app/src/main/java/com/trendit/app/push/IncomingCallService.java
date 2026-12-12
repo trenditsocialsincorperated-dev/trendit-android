@@ -13,9 +13,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
 import androidx.core.app.NotificationCompat;
-import com.trendit.app.push.CallActivity;
 import com.trendit.app.R;
-import org.json.JSONObject;
 
 public class IncomingCallService extends Service {
     public static final String ACTION_START = "com.trendit.app.CALL_ALERT_START";
@@ -23,16 +21,16 @@ public class IncomingCallService extends Service {
     private static final String CHANNEL = "trendit_incoming_calls";
     private static final int NOTIFICATION_ID = 7401;
     private Ringtone ringtone;
-    private String activeCallId = "";
+    private static volatile String activeCallId = "";
     private String activeCallType = "audio";
 
     public static void stop(Context context) { stop(context, null); }
 
     public static void stop(Context context, String callId) {
-        Intent intent = new Intent(context, IncomingCallService.class);
-        intent.setAction(ACTION_STOP);
-        if (callId != null) intent.putExtra("callId", callId);
-        context.startService(intent);
+        String currentCallId = activeCallId;
+        if (currentCallId == null || currentCallId.isEmpty()) return;
+        if (callId != null && !callId.isEmpty() && !currentCallId.equals(callId)) return;
+        context.stopService(new Intent(context, IncomingCallService.class));
     }
 
     @Override public void onCreate() { super.onCreate(); createChannel(); }
@@ -64,8 +62,8 @@ public class IncomingCallService extends Service {
             .setCategory(NotificationCompat.CATEGORY_CALL).setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(true)
             .setFullScreenIntent(fullScreen, true).setContentIntent(fullScreen)
-            .addAction(android.R.drawable.ic_menu_call, "Answer", callActionIntent(callId, "answer", 7403))
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", callActionIntent(callId, "decline", 7404))
+            .addAction(android.R.drawable.ic_menu_call, "Answer", callActionIntent(callId, caller, "answer", 7403))
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", callActionIntent(callId, caller, "decline", 7404))
             .setAutoCancel(false).build();
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         else startForeground(NOTIFICATION_ID, notification);
@@ -73,12 +71,12 @@ public class IncomingCallService extends Service {
         return START_STICKY;
     }
 
-    private PendingIntent callActionIntent(String callId, String action, int requestCode) {
+    private PendingIntent callActionIntent(String callId, String callerName, String action, int requestCode) {
         Intent intent = new Intent(this, CallActivity.class);
         intent.setAction("com.trendit.app.CALL_NOTIFICATION_ACTION." + action);
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
         intent.putExtra("callId", callId);
-        intent.putExtra("callerName", "Trendit user");
+        intent.putExtra("callerName", callerName == null ? "Trendit user" : callerName);
         intent.putExtra("callType", activeCallType);
         intent.putExtra("callAction", action);
         int uniqueRequestCode = requestCode + Math.abs(callId.hashCode() % 10000);
@@ -130,6 +128,10 @@ public class IncomingCallService extends Service {
         stopSelf();
     }
 
-    @Override public void onDestroy() { stopRingtone(); super.onDestroy(); }
+    @Override public void onDestroy() {
+        stopRingtone();
+        activeCallId = "";
+        super.onDestroy();
+    }
     @Override public IBinder onBind(Intent intent) { return null; }
 }
