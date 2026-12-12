@@ -233,6 +233,8 @@ public class CallActivity extends Activity {
         Intent service = new Intent(this, CallService.class);
         service.setAction(CallService.ACTION_ANSWER);
         service.putExtra("callId", callId);
+        service.putExtra("callerName", callerName);
+        service.putExtra("callType", callType);
         ContextCompat.startForegroundService(this, service);
     }
 
