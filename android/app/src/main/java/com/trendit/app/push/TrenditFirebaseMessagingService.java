@@ -18,15 +18,22 @@ public class TrenditFirebaseMessagingService extends FirebaseMessagingService {
                 "accepted".equals(callAction)
             ) {
                 IncomingCallService.stop(this, message.getData().get("callId"));
+                if ("ended".equals(callAction) || "declined".equals(callAction)) {
+                    CallService.stopForRemoteEnd(this, message.getData().get("callId"));
+                }
                 return;
             }
 
             String caller = message.getData().get("senderName");
             String callId = message.getData().get("callId");
+            String body = message.getData().get("body");
+            String callType = body != null && body.toLowerCase(java.util.Locale.ROOT).contains("(video)")
+                    ? "video" : "audio";
             Intent intent = new Intent(this, IncomingCallService.class);
             intent.setAction(IncomingCallService.ACTION_START);
             intent.putExtra("callerName", caller == null ? "Trendit user" : caller);
             intent.putExtra("callId", callId == null ? "" : callId);
+            intent.putExtra("callType", callType);
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent);
