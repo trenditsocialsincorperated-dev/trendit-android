@@ -269,7 +269,8 @@ public class CallActivity extends Activity {
 
         videoContainer.setVisibility(View.VISIBLE);
         videoContainer.removeAllViews();
-        android.view.SurfaceView local = RtcEngine.CreateRendererView(this);
+        android.view.SurfaceView local = new android.view.SurfaceView(this);
+        local.setZOrderMediaOverlay(true);
         engine.setupLocalVideo(new VideoCanvas(local, VideoCanvas.RENDER_MODE_HIDDEN,
                 CallService.getActiveLocalUid()));
         FrameLayout.LayoutParams localParams = new FrameLayout.LayoutParams(dp(110), dp(150), Gravity.RIGHT | Gravity.TOP);
