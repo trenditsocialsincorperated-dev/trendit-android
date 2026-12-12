@@ -157,7 +157,7 @@ export async function markAllNotificationsRead(notifications: AppNotification[])
 export async function sendCallStatusPush(
   recipientUid: string,
   callId: string,
-  callAction: 'ended' | 'declined' | 'accepted'
+  callAction: 'ended' | 'declined' | 'accepted' | 'unavailable'
 ): Promise<void> {
   if (!recipientUid || !callId) return;
   const signedInUser = auth.currentUser;
