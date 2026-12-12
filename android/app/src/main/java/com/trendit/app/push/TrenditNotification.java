@@ -8,8 +8,8 @@ import android.content.Intent;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
+import androidx.core.app.RemoteInput;
 import com.trendit.app.MainActivity;
-import com.trendit.app.R;
 import java.util.Map;
 import org.json.JSONObject;
 
@@ -17,6 +17,10 @@ public final class TrenditNotification {
     static final String CHANNEL = "trendit_general_v2";
     private static final String EXTRA_NOTIFICATION_DATA = "trendit_notification_data";
     private static final String ACTION_OPEN_NOTIFICATION = "com.trendit.app.OPEN_NOTIFICATION";
+    private static final String ACTION_NOTIFICATION_ACTION = "com.trendit.app.NOTIFICATION_ACTION";
+    private static final String EXTRA_ACTION = "trendit_action";
+    private static final String EXTRA_REPLY = "trendit_reply";
+    private static final String REMOTE_INPUT_KEY = "trendit_reply_text";
 
     private TrenditNotification() {}
 
@@ -25,25 +29,16 @@ public final class TrenditNotification {
 
         String title = data.get("title");
         String body = data.get("body");
-
+        String type = data.get("type");
         int notificationId = (int) (System.currentTimeMillis() & 0x7fffffff);
 
         Intent openIntent = new Intent(context, MainActivity.class);
         openIntent.setAction(ACTION_OPEN_NOTIFICATION);
-        openIntent.addFlags(
-            Intent.FLAG_ACTIVITY_CLEAR_TOP |
-            Intent.FLAG_ACTIVITY_SINGLE_TOP |
-            Intent.FLAG_ACTIVITY_NEW_TASK
-        );
-
-        // Include the complete data map so the app can route every notification
-        // using the same destination rules as its in-app notification list.
+        openIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
         openIntent.putExtra(EXTRA_NOTIFICATION_DATA, new JSONObject(data).toString());
 
         PendingIntent contentIntent = PendingIntent.getActivity(
-            context,
-            notificationId,
-            openIntent,
+            context, notificationId, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
@@ -54,7 +49,29 @@ public final class TrenditNotification {
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_SOCIAL);
+            .setCategory("dm".equals(type) ? NotificationCompat.CATEGORY_MESSAGE : NotificationCompat.CATEGORY_SOCIAL);
+
+        if ("dm".equals(type)) {
+            String sender = data.get("senderName");
+            String message = body == null || body.isEmpty() ? "New message" : body;
+            notification.setStyle(
+                new NotificationCompat.MessagingStyle("You")
+                    .addMessage(message, System.currentTimeMillis(),
+                        sender == null || sender.isEmpty() ? "Trendit" : sender)
+            );
+            addReplyAction(context, notification, data, notificationId);
+        } else if ("post".equals(type) && data.get("postId") != null && !data.get("postId").isEmpty()) {
+            notification.addAction(
+                android.R.drawable.btn_star_big_on,
+                "Like",
+                actionPendingIntent(context, data, "like", notificationId + 1)
+            );
+            notification.addAction(
+                android.R.drawable.ic_menu_save,
+                "Bookmark",
+                actionPendingIntent(context, data, "bookmark", notificationId + 2)
+            );
+        }
 
         try {
             NotificationManagerCompat.from(context).notify(notificationId, notification.build());
@@ -63,17 +80,62 @@ public final class TrenditNotification {
         }
     }
 
+    private static void addReplyAction(
+        Context context,
+        NotificationCompat.Builder notification,
+        Map<String, String> data,
+        int notificationId
+    ) {
+        RemoteInput remoteInput = new RemoteInput.Builder(REMOTE_INPUT_KEY)
+            .setLabel("Write a reply…")
+            .build();
+
+        Intent replyIntent = new Intent(context, MainActivity.class);
+        replyIntent.setAction(ACTION_NOTIFICATION_ACTION);
+        replyIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        replyIntent.putExtra(EXTRA_NOTIFICATION_DATA, new JSONObject(data).toString());
+        replyIntent.putExtra(EXTRA_ACTION, "reply");
+
+        PendingIntent replyPendingIntent = PendingIntent.getActivity(
+            context, notificationId + 3, replyIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE
+        );
+
+        NotificationCompat.Action replyAction = new NotificationCompat.Action.Builder(
+            android.R.drawable.ic_menu_send, "Reply", replyPendingIntent
+        )
+            .addRemoteInput(remoteInput)
+            .setAllowGeneratedReplies(true)
+            .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
+            .setShowsUserInterface(true)
+            .build();
+
+        notification.addAction(replyAction);
+    }
+
+    private static PendingIntent actionPendingIntent(
+        Context context,
+        Map<String, String> data,
+        String action,
+        int requestCode
+    ) {
+        Intent intent = new Intent(context, MainActivity.class);
+        intent.setAction(ACTION_NOTIFICATION_ACTION);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
+        intent.putExtra(EXTRA_NOTIFICATION_DATA, new JSONObject(data).toString());
+        intent.putExtra(EXTRA_ACTION, action);
+        return PendingIntent.getActivity(
+            context, requestCode, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
     public static void ensureChannel(Context context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-
-        NotificationManager manager =
-            (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager != null && manager.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel channel = new NotificationChannel(
-                CHANNEL,
-                "Trendit notifications",
-                NotificationManager.IMPORTANCE_HIGH
+                CHANNEL, "Trendit notifications", NotificationManager.IMPORTANCE_HIGH
             );
             channel.setDescription("Likes, replies, follows, messages and new posts");
             manager.createNotificationChannel(channel);

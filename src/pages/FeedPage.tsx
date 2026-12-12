@@ -26,7 +26,7 @@ export const FeedPage: React.FC = () => {
     bookmarkedIds,
   } = useAuth();
 
-  const { posts, postsLoading } = useSocialData();
+  const { posts, postsLoading, hasMorePosts, loadingMorePosts, loadMorePosts } = useSocialData();
 
   const [feedTab, setFeedTab] = useState<'foryou' | 'following'>('foryou');
 
@@ -193,6 +193,19 @@ export const FeedPage: React.FC = () => {
           {visiblePosts.map((post) => (
             <PostCard key={post.id} post={post} />
           ))}
+
+          {hasMorePosts && (
+            <div className="flex justify-center py-2">
+              <button
+                type="button"
+                onClick={() => void loadMorePosts()}
+                disabled={loadingMorePosts}
+                className="min-h-[42px] px-5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 disabled:opacity-60"
+              >
+                {loadingMorePosts ? 'Loading older posts…' : 'Load older posts'}
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

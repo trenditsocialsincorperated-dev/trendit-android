@@ -3,6 +3,9 @@ name: Build Trendit Android APK
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - feat/whatsapp-messaging-drive-backup
 
 permissions:
   contents: read
@@ -261,7 +264,12 @@ jobs:
             -storepass android \
             -alias AndroidDebugKey
 
+      - name: TypeScript type check
+        run: npm run lint
+
       - name: Build Trendit web application
+        env:
+          VITE_ANDROID_NATIVE: "true"
         run: npm run build
 
       - name: Sync Capacitor Android
@@ -295,15 +303,22 @@ jobs:
 
           echo "Android configuration checks passed."
 
-      - name: Build Debug APK
+      - name: Build Debug APK and Release Android App Bundle
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug bundleRelease
 
-      - name: Upload APK
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: Trendit-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Release Android App Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: Trendit-release-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error

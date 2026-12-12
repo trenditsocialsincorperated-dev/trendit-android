@@ -1,6 +1,7 @@
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import {
   BrowserRouter,
   Navigate,
@@ -14,19 +15,29 @@ import { ThemeProvider } from '@/contexts/ThemeContext';
 import { ToastProvider } from '@/contexts/ToastContext';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { SocialDataProvider } from '@/contexts/SocialDataContext';
-import { CallProvider } from '@/contexts/CallContext';
+import { CallProvider, useCall } from '@/contexts/CallContext';
 import { AppShell } from '@/layouts/AppShell';
-import { AuthPage } from '@/pages/AuthPage';
-import { FeedPage } from '@/pages/FeedPage';
-import { ExplorePage } from '@/pages/ExplorePage';
-import { ReelsPage } from '@/pages/ReelsPage';
-import { PostDetailPage } from '@/pages/PostDetailPage';
-import { MessagesPage } from '@/pages/MessagesPage';
-import { NotificationsPage } from '@/pages/NotificationsPage';
-import { BookmarksPage } from '@/pages/BookmarksPage';
-import { ProfilePage } from '@/pages/ProfilePage';
-import { SettingsPage } from '@/pages/SettingsPage';
-import { SupportPage } from '@/pages/SupportPage';
+const AuthPage = React.lazy(() => import('@/pages/AuthPage').then((module) => ({ default: module.AuthPage })));
+const FeedPage = React.lazy(() => import('@/pages/FeedPage').then((module) => ({ default: module.FeedPage })));
+const ExplorePage = React.lazy(() => import('@/pages/ExplorePage').then((module) => ({ default: module.ExplorePage })));
+const ReelsPage = React.lazy(() => import('@/pages/ReelsPage').then((module) => ({ default: module.ReelsPage })));
+const PostDetailPage = React.lazy(() => import('@/pages/PostDetailPage').then((module) => ({ default: module.PostDetailPage })));
+const MessagesPage = React.lazy(() => import('@/pages/MessagesPage').then((module) => ({ default: module.MessagesPage })));
+const NotificationsPage = React.lazy(() => import('@/pages/NotificationsPage').then((module) => ({ default: module.NotificationsPage })));
+const BookmarksPage = React.lazy(() => import('@/pages/BookmarksPage').then((module) => ({ default: module.BookmarksPage })));
+const ProfilePage = React.lazy(() => import('@/pages/ProfilePage').then((module) => ({ default: module.ProfilePage })));
+const SettingsPage = React.lazy(() => import('@/pages/SettingsPage').then((module) => ({ default: module.SettingsPage })));
+const SupportPage = React.lazy(() => import('@/pages/SupportPage').then((module) => ({ default: module.SupportPage })));
+
+const RouteLoading: React.FC = () => (
+  <div className="min-h-[45vh] flex items-center justify-center text-slate-500">
+    <Loader2 className="h-6 w-6 animate-spin text-violet-500" />
+  </div>
+);
+import { useToast } from '@/contexts/ToastContext';
+import { sendDirectMessageReply } from '@/services/dmService';
+import { likePostFromNotification } from '@/services/postService';
+import { updateOwnPresence } from '@/services/dmService';
 
 interface PushTapPayload {
   type?: string;
@@ -36,6 +47,9 @@ interface PushTapPayload {
   postId?: string;
   title?: string;
   body?: string;
+  action?: 'reply' | 'like' | 'bookmark' | string;
+  replyText?: string;
+  callId?: string;
 }
 
 interface NativePushListener {
@@ -52,6 +66,25 @@ const ScrollToTopOnRouteChange: React.FC = () => {
   return null;
 };
 
+const CallNotificationActionHandler: React.FC<{ payload: PushTapPayload | null; onHandled: () => void }> = ({ payload, onHandled }) => {
+  const { activeCall, acceptCall, declineCall } = useCall();
+  const handledActionRef = useRef('');
+  useEffect(() => {
+    const action = String(payload?.action || '').toLowerCase();
+    const callId = String(payload?.callId || '').trim();
+    if (String(payload?.type || '').toLowerCase() !== 'call' || !callId || !['answer', 'decline'].includes(action)) return;
+    if (!activeCall || activeCall.id !== callId) return;
+    const key = `${callId}:${action}`;
+    if (handledActionRef.current === key) return;
+    handledActionRef.current = key;
+    onHandled();
+    // Keep the user on their current app screen. The call overlay is global;
+    // opening Messages here needlessly loads the chat route during call setup.
+    if (action === 'answer') void acceptCall();
+    else void declineCall();
+  }, [payload, activeCall, acceptCall, declineCall, onHandled]);
+  return null;
+}
 /**
  * Receives notification taps from the Android NativePush bridge.
  *
@@ -59,8 +92,93 @@ const ScrollToTopOnRouteChange: React.FC = () => {
  * The native plugin retains launch intents until this listener is ready,
  * including notification taps that start Trendit from a closed state.
  */
+const PresenceLifecycle: React.FC = () => {
+  const { firebaseUser } = useAuth();
+  const { activeCall } = useCall();
+  const activeCallRef = useRef(activeCall);
+
+  useEffect(() => {
+    activeCallRef.current = activeCall;
+  }, [activeCall]);
+
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return;
+
+    let appIsActive = document.visibilityState === 'visible';
+    let disposed = false;
+    let nativeStateListener: { remove: () => Promise<void> | void } | null = null;
+
+    const hasActiveCall = () => {
+      const status = activeCallRef.current?.status;
+      return status === 'calling' || status === 'ringing' || status === 'accepted';
+    };
+    const publishPresence = (online = appIsActive || hasActiveCall()) => {
+      updateOwnPresence(uid, online).catch((error) => {
+        console.error('Trendit presence update failed:', {
+          uid,
+          online,
+          error,
+        });
+      });
+    };
+    const onVisibilityChange = () => {
+      appIsActive = document.visibilityState === 'visible';
+      publishPresence();
+    };
+    const onPageHide = () => {
+      appIsActive = false;
+      publishPresence(hasActiveCall());
+    };
+
+    publishPresence();
+    const heartbeat = window.setInterval(() => {
+      if (appIsActive || hasActiveCall()) publishPresence(true);
+    }, 30000);
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', onVisibilityChange);
+    window.addEventListener('focus', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+
+    if (Capacitor.isNativePlatform()) {
+      CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        appIsActive = isActive;
+        publishPresence();
+      }).then((listener) => {
+        if (disposed) void listener.remove();
+        else nativeStateListener = listener;
+      }).catch((error) => {
+        console.warn('Could not subscribe to native app-state changes:', error);
+      });
+    }
+
+    return () => {
+      disposed = true;
+      window.clearInterval(heartbeat);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', onVisibilityChange);
+      window.removeEventListener('focus', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+      if (nativeStateListener) void nativeStateListener.remove();
+      publishPresence(hasActiveCall());
+    };
+  }, [firebaseUser?.uid]);
+
+  useEffect(() => {
+    if (activeCall?.id) {
+      updateOwnPresence(firebaseUser?.uid || '', true).catch((error) => {
+        console.warn('Could not keep presence active during a call:', error);
+      });
+    }
+  }, [activeCall?.id, activeCall?.status, firebaseUser?.uid]);
+
+  return null;
+};
+
 const AppRoutes: React.FC = () => {
-  const { firebaseUser, loading } = useAuth();
+  const { firebaseUser, userProfile, bookmarkedIds, toggleBookmark, loading } = useAuth();
+  const { showToast } = useToast();
   const navigate = useNavigate();
   const [pendingPushAction, setPendingPushAction] =
     useState<PushTapPayload | null>(null);
@@ -117,32 +235,70 @@ const AppRoutes: React.FC = () => {
   // Wait for Firebase authentication before navigating.
   // This preserves notification taps received during app startup or login.
   useEffect(() => {
-    if (loading || !firebaseUser || !pendingPushAction) return;
+    if (loading || !firebaseUser || !userProfile || !pendingPushAction) return;
 
     const type = String(pendingPushAction.type || '').toLowerCase();
+    const action = String(pendingPushAction.action || '').toLowerCase();
     const postId = String(pendingPushAction.postId || '').trim();
     const senderUid = String(pendingPushAction.senderUid || '').trim();
 
-    let destination: string | null = null;
+    if (type === 'call' && (action === 'answer' || action === 'decline')) return;
 
-    // Match the in-app notification navigation priority.
+    if (action) {
+      setPendingPushAction(null);
+      void (async () => {
+        try {
+          if (pendingPushAction.recipientUid !== firebaseUser.uid) {
+            throw new Error('This notification action is not valid for the signed-in account.');
+          }
+
+          if (action === 'reply') {
+            const replyText = String(pendingPushAction.replyText || '').trim();
+            if (type !== 'dm' || !senderUid || !replyText) {
+              throw new Error('The reply was empty or the conversation details were missing.');
+            }
+            await sendDirectMessageReply(userProfile, senderUid, replyText);
+            showToast('Reply sent.', 'success');
+            navigate(`/messages/${encodeURIComponent(senderUid)}`);
+            return;
+          }
+
+          if (action === 'like') {
+            if (type !== 'post' || !postId) throw new Error('The post is unavailable.');
+            await likePostFromNotification(postId, userProfile);
+            showToast('Post liked.', 'success');
+            navigate(`/post/${encodeURIComponent(postId)}`);
+            return;
+          }
+
+          if (action === 'bookmark') {
+            if (type !== 'post' || !postId) throw new Error('The post is unavailable.');
+            if (!bookmarkedIds.includes(postId)) toggleBookmark(postId);
+            showToast('Post saved to your bookmarks.', 'success');
+            navigate(`/post/${encodeURIComponent(postId)}`);
+            return;
+          }
+
+          throw new Error('This notification action is not supported.');
+        } catch (error: any) {
+          showToast(error?.message || 'Could not complete this notification action.', 'error');
+        }
+      })();
+      return;
+    }
+
+    let destination: string | null = null;
     if (postId) {
       destination = `/post/${encodeURIComponent(postId)}`;
     } else if (type === 'dm' || type === 'call') {
-      if (senderUid) {
-        destination = `/messages/${encodeURIComponent(senderUid)}`;
-      }
+      if (senderUid) destination = `/messages/${encodeURIComponent(senderUid)}`;
     } else if (senderUid) {
-      // Follow and unfollow notifications, plus other actor-only events.
       destination = `/profile/${encodeURIComponent(senderUid)}`;
     }
 
     setPendingPushAction(null);
-
-    if (destination) {
-      navigate(destination);
-    }
-  }, [firebaseUser, loading, navigate, pendingPushAction]);
+    if (destination) navigate(destination);
+  }, [firebaseUser, userProfile, bookmarkedIds, toggleBookmark, loading, navigate, pendingPushAction, showToast]);
 
   if (loading) {
     return (
@@ -169,17 +325,22 @@ const AppRoutes: React.FC = () => {
 
   if (!firebaseUser) {
     return (
-      <Routes>
-        <Route path="*" element={<AuthPage />} />
-      </Routes>
+      <React.Suspense fallback={<RouteLoading />}>
+        <Routes>
+          <Route path="*" element={<AuthPage />} />
+        </Routes>
+      </React.Suspense>
     );
   }
 
   return (
     <SocialDataProvider>
       <CallProvider>
+        <PresenceLifecycle />
+        <CallNotificationActionHandler payload={pendingPushAction} onHandled={() => setPendingPushAction(null)} />
         <ScrollToTopOnRouteChange />
 
+        <React.Suspense fallback={<RouteLoading />}>
         <Routes>
           <Route element={<AppShell />}>
             <Route path="/" element={<FeedPage />} />
@@ -197,6 +358,7 @@ const AppRoutes: React.FC = () => {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
+        </React.Suspense>
       </CallProvider>
     </SocialDataProvider>
   );

@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import React, {
   createContext,
   useCallback,
@@ -12,6 +13,7 @@ import {
   getDoc,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -20,7 +22,25 @@ import {
 } from 'firebase/firestore';
 import type { IAgoraRTCRemoteUser, ICameraVideoTrack } from 'agora-rtc-sdk-ng';
 import { db } from '@/services/firebase';
-import { agoraEngine } from '@/services/agoraService';
+
+type AgoraEngineInstance = typeof import('@/services/agoraService').agoraEngine;
+let loadedAgoraEngine: AgoraEngineInstance | null = null;
+let agoraEngineLoad: Promise<AgoraEngineInstance> | null = null;
+
+const loadAgoraEngine: () => Promise<AgoraEngineInstance> =
+  import.meta.env.VITE_ANDROID_NATIVE === 'true'
+    ? async () => {
+        throw new Error('The browser Agora engine is disabled in this Android build.');
+      }
+    : async () => {
+        if (!agoraEngineLoad) {
+          agoraEngineLoad = import('@/services/agoraService').then(({ agoraEngine }) => {
+            loadedAgoraEngine = agoraEngine;
+            return agoraEngine;
+          });
+        }
+        return agoraEngineLoad;
+      };
 import { checkIsFollowing, getUserProfile } from '@/services/userService';
 import { recordCallHistoryItem } from '@/services/dmService';
 import { sendSocialNotification, sendCallStatusPush } from '@/services/notificationService';
@@ -90,23 +110,31 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const connectedAtMsRef = useRef<number | null>(null);
   const historyWrittenRef = useRef<boolean>(false);
   const callDocUnsubRef = useRef<Unsubscribe | null>(null);
-  const stopRingtone = useCallback(() => {
+  const callTimeoutRef = useRef<number | null>(null);
+  const stopRingtone = useCallback((callId?: string) => {
     const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
-    nativePush?.stopIncomingCallAlert?.().catch?.(() => {});
+    nativePush?.stopIncomingCallAlert?.(callId ? { callId } : {}).catch?.(() => {});
   }, []);
 
-  const startRingtone = useCallback((callerName = 'Trendit user') => {
+  const startRingtone = useCallback((callerName = 'Trendit user', callId = '') => {
     const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
-    nativePush?.startIncomingCallAlert?.({ callerName }).catch?.(() => {});
+    nativePush?.startIncomingCallAlert?.({ callerName, callId }).catch?.(() => {});
   }, []);
 
-  const cleanupCallState = useCallback(async () => {
-    stopRingtone();
+  const cleanupCallState = useCallback(async (expectedCallId?: string) => {
+    if (expectedCallId && activeCallIdRef.current !== expectedCallId) return;
+    const callIdToStop = expectedCallId || activeCallIdRef.current || undefined;
+    stopRingtone(callIdToStop);
+    if (Capacitor.getPlatform() === 'android' && callIdToStop) {
+      const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
+      nativePush?.stopNativeCall?.({ callId: callIdToStop }).catch?.(() => {});
+    }
+    if (callTimeoutRef.current) { clearTimeout(callTimeoutRef.current); callTimeoutRef.current = null; }
     if (callDocUnsubRef.current) {
       callDocUnsubRef.current();
       callDocUnsubRef.current = null;
     }
-    await agoraEngine.leaveChannel();
+    if (loadedAgoraEngine) await loadedAgoraEngine.leaveChannel();
     activeCallIdRef.current = null;
     connectedAtMsRef.current = null;
     historyWrittenRef.current = false;
@@ -148,7 +176,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const data = change.doc.data();
           if (
             !data ||
-            data.status !== 'ringing' ||
+            (data.status !== 'calling' && data.status !== 'ringing') ||
             data.callerUid === userProfile.uid ||
             !data.channel
           ) {
@@ -157,10 +185,46 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           const callId = change.doc.id;
           activeCallIdRef.current = callId;
+          if (data.status === 'calling') {
+            try {
+              await runTransaction(db, async (transaction) => {
+                const callRef = doc(db, 'calls', callId);
+                const latest = await transaction.get(callRef);
+                if (latest.exists() && latest.data().status === 'calling') {
+                  transaction.update(callRef, { status: 'ringing', ringingAt: serverTimestamp() });
+                }
+              });
+            } catch (error) {
+              console.warn('Could not acknowledge incoming call:', error);
+            }
+          }
+
+          // The caller may have cancelled while this listener was acknowledging the call.
+          const latestCall = await getDoc(doc(db, 'calls', callId));
+          if (
+            activeCallIdRef.current !== callId ||
+            !latestCall.exists() ||
+            !['calling', 'ringing'].includes(String(latestCall.data().status))
+          ) {
+            if (activeCallIdRef.current === callId) await cleanupCallState(callId);
+            return;
+          }
+
           connectedAtMsRef.current = null;
           historyWrittenRef.current = false;
 
           const callerProfile = await getUserProfile(data.callerUid);
+          // Profile lookup can take long enough for the caller to cancel. Re-check
+          // the authoritative call document before exposing UI or starting audio.
+          const confirmedCall = await getDoc(doc(db, 'calls', callId));
+          if (
+            activeCallIdRef.current !== callId ||
+            !confirmedCall.exists() ||
+            !['calling', 'ringing'].includes(String(confirmedCall.data().status))
+          ) {
+            if (activeCallIdRef.current === callId) await cleanupCallState(callId);
+            return;
+          }
           setPeerUser(callerProfile);
           setActiveCall({
             id: callId,
@@ -176,7 +240,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setIsIncomingRinging(true);
           setIsCameraOff(data.type !== 'video');
           setCallStatusText(`Incoming ${data.type === 'video' ? 'video' : 'audio'} call...`);
-          startRingtone(callerProfile?.displayName || data.callerName || 'Trendit user');
+          startRingtone(callerProfile?.displayName || data.callerName || 'Trendit user', callId);
 
           // Watch call doc in case caller hangs up before we answer
           if (callDocUnsubRef.current) callDocUnsubRef.current();
@@ -184,9 +248,10 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             const latest = callSnap.data();
             if (!latest) return;
             if (latest.status === 'ended' || latest.status === 'declined') {
-              cleanupCallState();
+              void cleanupCallState(callId);
             } else if (latest.status === 'accepted') {
-              stopRingtone();
+              stopRingtone(callId);
+              if (!connectedAtMsRef.current) connectedAtMsRef.current = Date.now();
               setActiveCall((prev) => (prev ? { ...prev, status: 'accepted' } : prev));
             }
           });
@@ -241,7 +306,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           calleeUid: targetUid,
           type,
           channel,
-          status: 'ringing',
+          status: 'calling',
           createdAt: serverTimestamp(),
         });
 
@@ -252,13 +317,13 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           calleeUid: targetUid,
           type,
           channel,
-          status: 'ringing',
+          status: 'calling',
         });
         setIsIncomingRinging(false);
         setIsMicMuted(false);
         setIsCameraOff(type !== 'video');
         setMinimized(false);
-        setCallStatusText('Ringing...');
+        setCallStatusText('Calling...');
 
         sendSocialNotification({
           recipientUid: targetUid,
@@ -272,6 +337,32 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
         callDocUnsubRef.current = onSnapshot(callRef, async (snap) => {
           const data = snap.data();
           if (!data) return;
+
+          if (data.status === 'calling') {
+            setCallStatusText('Calling...');
+          }
+
+          if (data.status === 'ringing') {
+            setActiveCall((prev) => (prev ? { ...prev, status: 'ringing' } : prev));
+            setCallStatusText('Ringing...');
+          }
+
+          if (data.status === 'unavailable') {
+            setCallStatusText('User is unavailable');
+            if (!historyWrittenRef.current) {
+              historyWrittenRef.current = true;
+              await recordCallHistoryItem({
+                callId,
+                callerUid: userProfile.uid,
+                calleeUid: targetUid,
+                callType: type,
+                callStatus: 'declined',
+                durationSec: 0,
+              }).catch(() => {});
+            }
+            window.setTimeout(() => { cleanupCallState(); }, 2200);
+            return;
+          }
 
           if (data.status === 'declined' || data.status === 'ended') {
             setCallStatusText(data.status === 'declined' ? 'Call declined' : 'Call ended');
@@ -296,31 +387,62 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
             return;
           }
 
-          if (data.status === 'accepted' && !connectedAtMsRef.current) {
-            connectedAtMsRef.current = Date.now();
+          if (data.status === 'accepted') {
+            if (callTimeoutRef.current) { clearTimeout(callTimeoutRef.current); callTimeoutRef.current = null; }
+            if (!connectedAtMsRef.current) connectedAtMsRef.current = Date.now();
             setActiveCall((prev) => (prev ? { ...prev, status: 'accepted' } : prev));
             setCallStatusText('Connected');
           }
         });
 
-        const { localVideoTrack: videoTrack } = await agoraEngine.joinChannel(
-          channel,
-          userProfile.uid,
-          type,
-          {
-            onRemoteUsersChanged: (users) => setRemoteUsers([...users]),
-            onConnectionStateChange: (state) => {
-              if (state === 'CONNECTED' && connectedAtMsRef.current) {
-                setCallStatusText('Connected');
-              } else if (state === 'RECONNECTING') {
-                setCallStatusText('Reconnecting...');
+        callTimeoutRef.current = window.setTimeout(async () => {
+          try {
+            const shouldNotifyUnavailable = await runTransaction(db, async (transaction) => {
+              const latest = await transaction.get(callRef);
+              if (!latest.exists() || !['calling', 'ringing'].includes(String(latest.data().status))) {
+                return false;
               }
-            },
-            onError: (msg) => showToast(msg, 'error'),
+              transaction.update(callRef, { status: 'unavailable', endedAt: serverTimestamp() });
+              return true;
+            });
+            if (shouldNotifyUnavailable) {
+              await sendCallStatusPush(targetUid, callId, 'unavailable').catch(() => {});
+            }
+          } catch (error) {
+            console.warn('Could not check unanswered call:', error);
           }
-        );
+        }, 45_000);
 
-        setLocalVideoTrack(videoTrack);
+        if (Capacitor.getPlatform() === 'android') {
+          const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
+          if (!nativePush?.startNativeOutgoingCall) {
+            throw new Error('Native calling is unavailable. Please restart Trendit and try again.');
+          }
+          await nativePush.startNativeOutgoingCall({
+            callId,
+            callerName: targetProfile?.displayName || 'Trendit user',
+            callType: type,
+          });
+        } else {
+          const engine = await loadAgoraEngine();
+          const { localVideoTrack: videoTrack } = await engine.joinChannel(
+            channel,
+            userProfile.uid,
+            type,
+            {
+              onRemoteUsersChanged: (users) => setRemoteUsers([...users]),
+              onConnectionStateChange: (state) => {
+                if (state === 'CONNECTED' && connectedAtMsRef.current) {
+                  setCallStatusText('Connected');
+                } else if (state === 'RECONNECTING') {
+                  setCallStatusText('Reconnecting...');
+                }
+              },
+              onError: (msg) => showToast(msg, 'error'),
+            }
+          );
+          setLocalVideoTrack(videoTrack);
+        }
       } catch (err: any) {
         console.error('Start call failed:', err);
         showToast(err?.message || 'Could not start call. Check microphone/camera permissions.', 'error');
@@ -335,7 +457,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!callId || !userProfile?.uid || !activeCall) return;
 
     try {
-      stopRingtone();
+      stopRingtone(callId);
       setCallStatusText('Connecting...');
 
       const callRef = doc(db, 'calls', callId);
@@ -348,7 +470,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       const callType: CallType = data.type === 'video' ? 'video' : 'audio';
-      const { localVideoTrack: videoTrack } = await agoraEngine.joinChannel(
+      const engine = await loadAgoraEngine();
+      const { localVideoTrack: videoTrack } = await engine.joinChannel(
         data.channel,
         userProfile.uid,
         callType,
@@ -381,8 +504,8 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [activeCall, userProfile?.uid, stopRingtone, cleanupCallState, showToast]);
 
   const declineCall = useCallback(async () => {
-    stopRingtone();
     const callId = activeCallIdRef.current;
+    stopRingtone(callId || undefined);
     if (callId) {
       await updateDoc(doc(db, 'calls', callId), {
         status: 'declined',
@@ -394,7 +517,7 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const endCall = useCallback(async () => {
     const callId = activeCallIdRef.current;
-    stopRingtone();
+    stopRingtone(callId || undefined);
 
     if (callId && userProfile?.uid) {
       try {
@@ -440,19 +563,22 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const toggleMic = useCallback(async () => {
     const nextMuted = !isMicMuted;
-    await agoraEngine.setMicMuted(nextMuted);
+    const engine = await loadAgoraEngine();
+    await engine.setMicMuted(nextMuted);
     setIsMicMuted(nextMuted);
   }, [isMicMuted]);
 
   const toggleCamera = useCallback(async () => {
     const nextOff = !isCameraOff;
-    const track = await agoraEngine.setCameraEnabled(!nextOff);
+    const engine = await loadAgoraEngine();
+    const track = await engine.setCameraEnabled(!nextOff);
     setLocalVideoTrack(track);
     setIsCameraOff(nextOff);
   }, [isCameraOff]);
 
   const flipCamera = useCallback(async () => {
-    const switched = await agoraEngine.switchCamera();
+    const engine = await loadAgoraEngine();
+    const switched = await engine.switchCamera();
     if (!switched) {
       showToast('No secondary camera detected on this device.', 'info');
     }

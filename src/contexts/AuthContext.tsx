@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { onIdTokenChanged, type User } from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { auth, db, verifyFirestoreConnection } from '@/services/firebase';
 import { checkOAuthRedirectResult, ensureUserProfileDocument, logoutUser } from '@/services/authService';
@@ -54,7 +55,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let unsubProfile: (() => void) | null = null;
     let unsubFollowing: (() => void) | null = null;
 
-    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+    const unsubAuth = onIdTokenChanged(auth, async (user) => {
+      // Keep a Keystore-encrypted refresh token available to Android's native
+      // call service, so notification answers do not depend on WebView startup.
+      if (Capacitor.getPlatform() === 'android') {
+        const nativePush = (window as any).Capacitor?.Plugins?.NativePush;
+        if (user?.refreshToken) {
+          nativePush?.storeCallSession?.({ refreshToken: user.refreshToken }).catch((error: unknown) => {
+            console.warn('Could not sync secure native call session:', error);
+          });
+        } else {
+          nativePush?.clearCallSession?.().catch((error: unknown) => {
+            console.warn('Could not clear native call session:', error);
+          });
+        }
+      }
       if (unsubProfile) {
         unsubProfile();
         unsubProfile = null;

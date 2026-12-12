@@ -126,10 +126,12 @@ export interface DmMessage {
   callStatus?: 'accepted' | 'declined';
   durationSec?: number;
   createdAt?: FirestoreTimestamp;
+  deliveredAt?: FirestoreTimestamp | null;
+  readAt?: FirestoreTimestamp | null;
 }
 
 export type CallType = 'audio' | 'video';
-export type CallStatus = 'ringing' | 'accepted' | 'declined' | 'ended';
+export type CallStatus = 'calling' | 'ringing' | 'accepted' | 'declined' | 'ended' | 'unavailable';
 
 export interface CallSession {
   id: string;

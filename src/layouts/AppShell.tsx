@@ -1,4 +1,5 @@
 import React from 'react';
+import { Capacitor } from '@capacitor/core';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Home,
@@ -21,15 +22,21 @@ import { useSocialData } from '@/contexts/SocialDataContext';
 import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { LightboxModal } from '@/components/ui/LightboxModal';
-import { CallOverlay } from '@/components/call/CallOverlay';
+import { useCall } from '@/contexts/CallContext';
 import { PostComposer } from '@/components/feed/PostComposer';
 import { RightDiscoverySidebar } from '@/components/navigation/RightDiscoverySidebar';
+
+const CallOverlay = React.lazy(() =>
+  import('@/components/call/CallOverlay').then((module) => ({ default: module.CallOverlay }))
+);
 
 export const AppShell: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const isOnline = useOnlineStatus();
   const { userProfile } = useAuth();
+  const { activeCall } = useCall();
+  const showCallOverlay = Boolean(activeCall) && Capacitor.getPlatform() !== 'android';
   const { isDark, toggleTheme } = useTheme();
   const {
     unreadNotificationsCount,
@@ -306,7 +313,11 @@ export const AppShell: React.FC = () => {
 
       {/* Global Media Lightbox & Agora Live Call Studio */}
       <LightboxModal />
-      <CallOverlay />
+      {showCallOverlay && (
+        <React.Suspense fallback={null}>
+          <CallOverlay />
+        </React.Suspense>
+      )}
     </div>
   );
 };
