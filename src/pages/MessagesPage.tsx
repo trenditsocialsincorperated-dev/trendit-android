@@ -51,6 +51,7 @@ import {
 } from '@/utils/formatters';
 
 function getPresenceLabel(presence?: DmPresence) {
+  if (presence?.unavailable) return 'Status unavailable';
   if (presence?.online) return 'Online';
   // Older presence sessions may have updatedAt but no lastSeen field.
   const lastSeen = presence?.lastSeen || presence?.updatedAt;
