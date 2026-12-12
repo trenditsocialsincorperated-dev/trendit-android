@@ -61,9 +61,10 @@ public class CallActivity extends Activity {
                 remoteUid = intent.getIntExtra("remoteUid", -1);
                 attachVideoViews();
             } else if ("error".equals(state) || "declined".equals(state)
-                    || "ended".equals(state)) {
+                    || "ended".equals(state) || "unavailable".equals(state)) {
                 if (statusView != null && message != null) statusView.setText(message);
-                if ("error".equals(state) || "declined".equals(state) || "ended".equals(state)) {
+                if ("error".equals(state) || "declined".equals(state)
+                        || "ended".equals(state) || "unavailable".equals(state)) {
                     finishAfterShortDelay();
                 }
             } else if ("remote-left".equals(state)) {
