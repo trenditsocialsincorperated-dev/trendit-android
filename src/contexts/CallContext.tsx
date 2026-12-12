@@ -27,15 +27,20 @@ type AgoraEngineInstance = typeof import('@/services/agoraService').agoraEngine;
 let loadedAgoraEngine: AgoraEngineInstance | null = null;
 let agoraEngineLoad: Promise<AgoraEngineInstance> | null = null;
 
-function loadAgoraEngine(): Promise<AgoraEngineInstance> {
-  if (!agoraEngineLoad) {
-    agoraEngineLoad = import('@/services/agoraService').then(({ agoraEngine }) => {
-      loadedAgoraEngine = agoraEngine;
-      return agoraEngine;
-    });
-  }
-  return agoraEngineLoad;
-}
+const loadAgoraEngine: () => Promise<AgoraEngineInstance> =
+  import.meta.env.VITE_ANDROID_NATIVE === 'true'
+    ? async () => {
+        throw new Error('The browser Agora engine is disabled in this Android build.');
+      }
+    : async () => {
+        if (!agoraEngineLoad) {
+          agoraEngineLoad = import('@/services/agoraService').then(({ agoraEngine }) => {
+            loadedAgoraEngine = agoraEngine;
+            return agoraEngine;
+          });
+        }
+        return agoraEngineLoad;
+      };
 import { checkIsFollowing, getUserProfile } from '@/services/userService';
 import { recordCallHistoryItem } from '@/services/dmService';
 import { sendSocialNotification, sendCallStatusPush } from '@/services/notificationService';
