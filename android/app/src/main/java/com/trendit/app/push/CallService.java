@@ -501,14 +501,7 @@ public class CallService extends Service {
 
     private void startAsForeground(String text, boolean needsMicrophone) {
         Notification notification = buildNotification(text);
-        if (Build.VERSION.SDK_INT >= 34) {
-            int types = ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL;
-            if (needsMicrophone) {
-                types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
-                if ("video".equals(activeCallType)) types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
-            }
-            startForeground(NOTIFICATION_ID, notification, types);
-        } else if (Build.VERSION.SDK_INT >= 30) {
+        if (Build.VERSION.SDK_INT >= 30) {
             int types = needsMicrophone
                     ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                     : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC;
@@ -517,6 +510,8 @@ public class CallService extends Service {
             }
             startForeground(NOTIFICATION_ID, notification, types);
         } else if (Build.VERSION.SDK_INT >= 29) {
+            // Android 10 has no microphone foreground-service type; the call
+            // service is started from the visible native call Activity.
             startForeground(NOTIFICATION_ID, notification, 0);
         } else {
             startForeground(NOTIFICATION_ID, notification);
