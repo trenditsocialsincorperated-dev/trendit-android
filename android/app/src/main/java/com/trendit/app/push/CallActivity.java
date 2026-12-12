@@ -31,6 +31,8 @@ public class CallActivity extends Activity {
     private String callId = "";
     private String callerName = "Trendit user";
     private String callType = "audio";
+    private String callDirection = "incoming";
+    private boolean pendingOutgoingPermission;
     private TextView statusView;
     private LinearLayout incomingControls;
     private LinearLayout activeControls;
@@ -50,8 +52,11 @@ public class CallActivity extends Activity {
             if (statusView != null && message != null) statusView.setText(message);
 
             if ("connected".equals(state) || "connecting".equals(state)) {
+                if (statusView != null && "connecting".equals(state)) statusView.setText(message == null ? "Connecting…" : message);
                 showActiveControls();
                 attachVideoViews();
+            } else if ("calling".equals(state)) {
+                if (statusView != null) statusView.setText(message == null ? "Calling…" : message);
             } else if ("remote-joined".equals(state)) {
                 remoteUid = intent.getIntExtra("remoteUid", -1);
                 attachVideoViews();
@@ -86,9 +91,16 @@ public class CallActivity extends Activity {
         String action = getIntent().getStringExtra("callAction");
         if ("answer".equals(action)) answerCall();
         else if ("decline".equals(action)) declineCall();
+        else if ("outgoing".equals(callDirection) && CallService.getActiveEngine() == null) startOutgoingCall();
         else if (CallService.getActiveEngine() != null) {
             showActiveControls();
+            statusView.setText("Call active");
             attachVideoViews();
+        } else if ("outgoing".equals(callDirection)) {
+            incomingControls.setVisibility(View.GONE);
+            showActiveControls();
+            statusView.setText("Calling…");
+            startOutgoingCall();
         }
     }
 
@@ -110,6 +122,8 @@ public class CallActivity extends Activity {
         if (name != null && !name.trim().isEmpty()) callerName = name;
         String type = intent.getStringExtra("callType");
         if (type != null) callType = type;
+        String direction = intent.getStringExtra("callDirection");
+        if (direction != null) callDirection = direction;
     }
 
     private void buildInterface() {
@@ -138,7 +152,8 @@ public class CallActivity extends Activity {
         name.setPadding(0, dp(18), 0, dp(6));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Incoming " + ("video".equals(callType) ? "video" : "voice") + " call");
+        subtitle.setText(("outgoing".equals(callDirection) ? "Outgoing " : "Incoming ")
+                + ("video".equals(callType) ? "video" : "voice") + " call");
         subtitle.setTextColor(Color.LTGRAY);
         subtitle.setTextSize(15);
         subtitle.setGravity(Gravity.CENTER);
@@ -232,6 +247,39 @@ public class CallActivity extends Activity {
         statusView.setText("Connecting…");
         Intent service = new Intent(this, CallService.class);
         service.setAction(CallService.ACTION_ANSWER);
+        service.putExtra("callId", callId);
+        service.putExtra("callerName", callerName);
+        service.putExtra("callType", callType);
+        ContextCompat.startForegroundService(this, service);
+    }
+
+    private void startOutgoingCall() {
+        if (callId.isEmpty()) {
+            statusView.setText("Call information is missing.");
+            return;
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED
+                || ("video".equals(callType)
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                != PackageManager.PERMISSION_GRANTED)) {
+            pendingOutgoingPermission = true;
+            if ("video".equals(callType)) {
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA},
+                        PERMISSION_REQUEST);
+            } else {
+                ActivityCompat.requestPermissions(this,
+                        new String[]{Manifest.permission.RECORD_AUDIO}, PERMISSION_REQUEST);
+            }
+            return;
+        }
+
+        incomingControls.setVisibility(View.GONE);
+        activeControls.setVisibility(View.VISIBLE);
+        statusView.setText("Calling…");
+        Intent service = new Intent(this, CallService.class);
+        service.setAction(CallService.ACTION_OUTGOING);
         service.putExtra("callId", callId);
         service.putExtra("callerName", callerName);
         service.putExtra("callType", callType);
@@ -333,8 +381,17 @@ public class CallActivity extends Activity {
         if (requestCode != PERMISSION_REQUEST) return;
         boolean granted = grantResults.length > 0;
         for (int result : grantResults) granted &= result == PackageManager.PERMISSION_GRANTED;
-        if (granted) answerCall();
-        else statusView.setText("Microphone/camera permission is required to answer.");
+        if (granted) {
+            if (pendingOutgoingPermission) {
+                pendingOutgoingPermission = false;
+                startOutgoingCall();
+            } else {
+                answerCall();
+            }
+        } else {
+            pendingOutgoingPermission = false;
+            statusView.setText("Microphone/camera permission is required for calls.");
+        }
     }
 
     @Override
