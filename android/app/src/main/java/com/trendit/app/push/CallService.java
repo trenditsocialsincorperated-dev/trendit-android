@@ -49,12 +49,13 @@ public class CallService extends Service {
     private ExecutorService executor;
     private Handler callTimeoutHandler;
     private Runnable callTimeoutRunnable;
-    private String activeCallId = "";
+    private volatile String activeCallId = "";
     private String activeIdToken = "";
     private String callerUid = "";
     private String callerName = "Trendit call";
-    private boolean isOutgoing;
-    private boolean callAccepted;
+    private volatile boolean isOutgoing;
+    private volatile boolean callAccepted;
+    private volatile boolean serviceStopping;
     private boolean muted;
     private boolean cameraEnabled = true;
 
@@ -294,6 +295,7 @@ public class CallService extends Service {
                                   CallBackendClient.Session session,
                                   CallBackendClient.AgoraCredentials credentials,
                                   boolean outgoing) throws Exception {
+        if (serviceStopping) throw new Exception("The call has already ended.");
         boolean video = "video".equalsIgnoreCase(call.type);
         int uid = CallBackendClient.agoraUidForFirebaseUid(session.uid);
         activeIdToken = session.idToken;
@@ -333,6 +335,10 @@ public class CallService extends Service {
         };
 
         activeEngine = RtcEngine.create(getApplicationContext(), credentials.appId, handler);
+        if (serviceStopping) {
+            cleanupEngine();
+            throw new Exception("The call has already ended.");
+        }
         activeEngine.setChannelProfile(Constants.CHANNEL_PROFILE_COMMUNICATION);
         activeEngine.enableAudio();
         if (video) activeEngine.enableVideo();
@@ -525,9 +531,10 @@ public class CallService extends Service {
 
     @Override
     public void onDestroy() {
+        serviceStopping = true;
         cleanupEngine();
         clearOutgoingTimeout();
-        if (executor != null) executor.shutdownNow();
+        if (executor != null) executor.shutdown();
         super.onDestroy();
     }
 
