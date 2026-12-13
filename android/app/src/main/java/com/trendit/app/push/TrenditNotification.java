@@ -30,6 +30,10 @@ public final class TrenditNotification {
         String title = data.get("title");
         String body = data.get("body");
         String type = data.get("type");
+        android.util.Log.i("TrenditPushDiag",
+                "Building notification; type=" + type
+                + ", dataKeys=" + data.keySet()
+                + ", isDm=" + "dm".equals(type));
         int notificationId = (int) (System.currentTimeMillis() & 0x7fffffff);
 
         Intent openIntent = new Intent(context, MainActivity.class);
@@ -60,6 +64,8 @@ public final class TrenditNotification {
                         sender == null || sender.isEmpty() ? "Trendit" : sender)
             );
             addReplyAction(context, notification, data, notificationId);
+            android.util.Log.i("TrenditPushDiag",
+                    "DM Reply action added to builder; notificationId=" + notificationId);
         } else if ("post".equals(type) && data.get("postId") != null && !data.get("postId").isEmpty()) {
             notification.addAction(
                 android.R.drawable.btn_star_big_on,
@@ -75,8 +81,12 @@ public final class TrenditNotification {
 
         try {
             NotificationManagerCompat.from(context).notify(notificationId, notification.build());
+            android.util.Log.i("TrenditPushDiag",
+                    "Notification posted successfully; notificationId=" + notificationId
+                    + ", type=" + type);
         } catch (SecurityException error) {
-            android.util.Log.w("TrenditNotification", "Notification permission is not granted", error);
+            android.util.Log.w("TrenditPushDiag",
+                    "Notification post blocked by permission; notificationId=" + notificationId, error);
         }
     }
 
@@ -111,6 +121,9 @@ public final class TrenditNotification {
             .build();
 
         notification.addAction(replyAction);
+        android.util.Log.i("TrenditPushDiag",
+                "Reply RemoteInput action configured; showsUserInterface=true; requestCode="
+                + (notificationId + 3));
     }
 
     private static PendingIntent actionPendingIntent(
