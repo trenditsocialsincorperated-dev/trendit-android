@@ -9,6 +9,12 @@ public class TrenditFirebaseMessagingService extends FirebaseMessagingService {
     @Override
     public void onMessageReceived(RemoteMessage message) {
         String type = message.getData().get("type");
+        android.util.Log.i("TrenditPushDiag",
+                "FCM received; type=" + type
+                + ", hasNotificationPayload=" + (message.getNotification() != null)
+                + ", dataKeys=" + message.getData().keySet()
+                + ", priority=" + message.getPriority()
+                + ", originalPriority=" + message.getOriginalPriority());
 
         if ("call".equals(type)) {
             String callAction = message.getData().get("callAction");
@@ -49,6 +55,8 @@ public class TrenditFirebaseMessagingService extends FirebaseMessagingService {
 
         // Keep the complete FCM data payload. The notification's tap action
         // needs type, senderUid and postId to open the correct Trendit screen.
+        android.util.Log.i("TrenditPushDiag",
+                "Routing non-call FCM to TrenditNotification.show; type=" + type);
         TrenditNotification.show(this, message.getData());
     }
 
