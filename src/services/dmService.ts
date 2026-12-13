@@ -298,7 +298,7 @@ export async function updateOwnPresence(uid: string, online: boolean): Promise<v
       expiresAt: online
         ? Timestamp.fromMillis(Date.now() + PRESENCE_LEASE_MS)
         : serverTimestamp(),
-    }, { merge: true });
+    });
   } catch (error: any) {
     console.error('Could not update Trendit presence lease:', {
       uid,
