@@ -279,6 +279,53 @@ app.post(['/api/social-push', '/.netlify/functions/social-push'], async (req, re
   }
 });
 
+
+/** Authenticated, idempotent reply endpoint for Android notification RemoteInput. */
+app.post('/api/dm-notification-reply', async (req, res) => {
+  const match = String(req.headers.authorization || '').match(/^Bearer\\s+(.+)$/i);
+  if (!match) return res.status(401).json({ error: 'Sign-in required.' });
+  const recipientUid = String(req.body?.recipientUid || '').trim();
+  const text = String(req.body?.text || '').trim();
+  const clientMessageId = String(req.body?.clientMessageId || '').trim();
+  if (!recipientUid || recipientUid.length > 200 || !text || text.length > 4000 ||
+      !/^[A-Za-z0-9_-]{12,100}$/.test(clientMessageId)) {
+    return res.status(400).json({ error: 'Invalid reply details.' });
+  }
+  try {
+    const adminApp = getFirebaseAdmin();
+    const decoded = await getAuth(adminApp).verifyIdToken(match[1]);
+    if (decoded.uid === recipientUid) return res.status(400).json({ error: 'Invalid recipient.' });
+    const firestore = getFirestore(adminApp);
+    const threadId = [decoded.uid, recipientUid].sort().join('_');
+    const threadRef = firestore.collection('dmThreads').doc(threadId);
+    const messageRef = threadRef.collection('messages').doc(clientMessageId);
+    const result = await firestore.runTransaction(async (tx) => {
+      const threadSnap = await tx.get(threadRef);
+      if (!threadSnap.exists) throw Object.assign(new Error('Conversation not found.'), { statusCode: 404 });
+      const participants = threadSnap.data()?.participants;
+      if (!Array.isArray(participants) || !participants.includes(decoded.uid) || !participants.includes(recipientUid)) {
+        throw Object.assign(new Error('Not a conversation participant.'), { statusCode: 403 });
+      }
+      const existing = await tx.get(messageRef);
+      if (existing.exists) return { sent: true, duplicate: true };
+      tx.create(messageRef, {
+        senderUid: decoded.uid, recipientUid, text,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      tx.update(threadRef, { lastMessage: text, updatedAt: FieldValue.serverTimestamp() });
+      return { sent: true, duplicate: false };
+    });
+    return res.json(result);
+  } catch (err: any) {
+    if (err?.code === 'auth/id-token-expired' || err?.code === 'auth/argument-error' || err?.code === 'auth/invalid-id-token') {
+      return res.status(401).json({ error: 'Session expired. Sign in again.' });
+    }
+    const status = Number(err?.statusCode) || 500;
+    if (status === 500) console.error('DM notification reply failed:', err?.message || err);
+    return res.status(status).json({ error: status === 500 ? 'Could not send reply.' : err.message });
+  }
+});
+
 async function bootstrap() {
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
