@@ -26,6 +26,7 @@ import {
   subscribeToDmInbox,
   subscribeToThreadMessages,
 } from '@/services/dmService';
+import { subscribeToPresence, type DmPresence } from '@/services/presenceService';
 import { uploadMediaAsset } from '@/services/mediaService';
 import { getUserProfile, searchAllUsers, toggleFollowUser } from '@/services/userService';
 import type { DmMessage, DmThreadSummary, MediaType, UserProfile } from '@/types';
@@ -53,6 +54,7 @@ export const MessagesPage: React.FC = () => {
   const [searchingDirectory, setSearchingDirectory] = useState(false);
 
   const [peerProfile, setPeerProfile] = useState<UserProfile | null>(null);
+  const [peerPresence, setPeerPresence] = useState<DmPresence | null>(null);
   const [peerLoading, setPeerLoading] = useState(false);
   const [messages, setMessages] = useState<DmMessage[]>([]);
   const [messagesLoading, setMessagesLoading] = useState(false);
@@ -126,6 +128,17 @@ export const MessagesPage: React.FC = () => {
       window.clearTimeout(timer);
     };
   }, [searchQuery, currentUid]);
+
+  // Subscribe to the active conversation partner's cross-device presence.
+  useEffect(() => {
+    if (!activePeerUid) {
+      setPeerPresence(null);
+      return;
+    }
+
+    setPeerPresence(null);
+    return subscribeToPresence(activePeerUid, setPeerPresence);
+  }, [activePeerUid]);
 
   // Load active peer profile & subscribe to real-time thread messages
   useEffect(() => {
@@ -570,8 +583,28 @@ export const MessagesPage: React.FC = () => {
                     <div className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate">
                       {peerProfile.displayName}
                     </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                      @{peerProfile.handle}
+                    <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+                      {peerPresence?.unavailable ? (
+                        <span>Status unavailable</span>
+                      ) : (
+                        <>
+                          <span
+                            aria-label={peerPresence?.online ? 'Online' : 'Offline'}
+                            className={`inline-block h-1.5 w-1.5 rounded-full shrink-0 ${
+                              peerPresence?.online ? 'bg-emerald-500' : 'bg-slate-400'
+                            }`}
+                          />
+                          <span>
+                            {peerPresence?.online
+                              ? 'Online'
+                              : peerPresence?.lastSeen
+                                ? `Last seen ${formatTimeAgo(peerPresence.lastSeen)} ago`
+                                : 'Offline'}
+                          </span>
+                        </>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span>@{peerProfile.handle}</span>
                     </div>
                   </div>
                 </button>
