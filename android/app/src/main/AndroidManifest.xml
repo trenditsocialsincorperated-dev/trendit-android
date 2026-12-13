@@ -47,6 +47,9 @@
 
         </activity>
 
+        <receiver
+            android:name="com.trendit.app.push.DmReplyReceiver"
+            android:exported="false" />
         <service
             android:name="com.trendit.app.push.TrenditFirebaseMessagingService"
             android:exported="false">
