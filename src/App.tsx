@@ -15,6 +15,7 @@ import { ToastProvider } from '@/contexts/ToastContext';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { SocialDataProvider } from '@/contexts/SocialDataContext';
 import { CallProvider } from '@/contexts/CallContext';
+import { updateOwnPresence } from '@/services/presenceService';
 import { AppShell } from '@/layouts/AppShell';
 import { AuthPage } from '@/pages/AuthPage';
 import { FeedPage } from '@/pages/FeedPage';
@@ -60,6 +61,72 @@ const ScrollToTopOnRouteChange: React.FC = () => {
  * The native plugin retains launch intents until this listener is ready,
  * including notification taps that start Trendit from a closed state.
  */
+/** Publishes one expiring Firestore presence lease for each signed-in browser tab. */
+const PresenceLifecycle: React.FC = () => {
+  const { firebaseUser } = useAuth();
+
+  useEffect(() => {
+    // The Android app has its own native-aware presence lifecycle.
+    if (Capacitor.isNativePlatform()) return;
+
+    const uid = firebaseUser?.uid;
+    if (!uid) return;
+
+    let pageIsVisible = document.visibilityState === 'visible';
+    let disposed = false;
+
+    const publish = (online = pageIsVisible) => {
+      if (disposed) return;
+      updateOwnPresence(uid, online).catch((error) => {
+        console.error('Trendit browser presence update failed:', {
+          uid,
+          online,
+          error,
+        });
+      });
+    };
+
+    const handleVisibilityChange = () => {
+      pageIsVisible = document.visibilityState === 'visible';
+      publish(pageIsVisible);
+    };
+    const handlePageHide = () => {
+      pageIsVisible = false;
+      publish(false);
+    };
+    const handlePageShow = () => {
+      pageIsVisible = true;
+      publish(true);
+    };
+
+    publish(pageIsVisible);
+    const heartbeat = window.setInterval(() => {
+      if (pageIsVisible) publish(true);
+    }, 30_000);
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handlePageShow);
+    window.addEventListener('pageshow', handlePageShow);
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      disposed = true;
+      window.clearInterval(heartbeat);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handlePageShow);
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('pagehide', handlePageHide);
+      // Best-effort cleanup; the 120-second lease expiry is the fallback
+      // when a browser is killed before this write can complete.
+      updateOwnPresence(uid, false).catch((error) => {
+        console.warn('Could not close Trendit browser presence lease:', error);
+      });
+    };
+  }, [firebaseUser?.uid]);
+
+  return null;
+};
+
 const AppRoutes: React.FC = () => {
   const { firebaseUser, loading, isSupportAdmin, supportStaffLoading } = useAuth();
   const navigate = useNavigate();
@@ -179,6 +246,7 @@ const AppRoutes: React.FC = () => {
   return (
     <SocialDataProvider>
       <CallProvider>
+        <PresenceLifecycle />
         <ScrollToTopOnRouteChange />
 
         <Routes>
