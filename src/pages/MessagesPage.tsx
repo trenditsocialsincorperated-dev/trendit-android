@@ -598,7 +598,9 @@ export const MessagesPage: React.FC = () => {
                             {peerPresence?.online
                               ? 'Online'
                               : peerPresence?.lastSeen
-                                ? `Last seen ${formatTimeAgo(peerPresence.lastSeen)} ago`
+                                ? formatTimeAgo(peerPresence.lastSeen) === 'Just now'
+                                  ? 'Last seen just now'
+                                  : `Last seen ${formatTimeAgo(peerPresence.lastSeen)} ago`
                                 : 'Offline'}
                           </span>
                         </>
