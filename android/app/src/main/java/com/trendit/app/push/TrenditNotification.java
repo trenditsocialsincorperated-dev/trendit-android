@@ -20,7 +20,7 @@ public final class TrenditNotification {
     private static final String ACTION_NOTIFICATION_ACTION = "com.trendit.app.NOTIFICATION_ACTION";
     private static final String EXTRA_ACTION = "trendit_action";
     private static final String EXTRA_REPLY = "trendit_reply";
-    private static final String REMOTE_INPUT_KEY = "trendit_reply_text";
+    static final String REMOTE_INPUT_KEY = "trendit_reply_text";
 
     private TrenditNotification() {}
 
@@ -96,17 +96,21 @@ public final class TrenditNotification {
         Map<String, String> data,
         int notificationId
     ) {
+        String recipientUid = data.get("senderUid");
+        if (recipientUid == null || recipientUid.trim().isEmpty()) {
+            android.util.Log.w("TrenditPushDiag", "DM reply omitted: senderUid is missing.");
+            return;
+        }
         RemoteInput remoteInput = new RemoteInput.Builder(REMOTE_INPUT_KEY)
             .setLabel("Write a reply…")
             .build();
 
-        Intent replyIntent = new Intent(context, MainActivity.class);
-        replyIntent.setAction(ACTION_NOTIFICATION_ACTION);
-        replyIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
-        replyIntent.putExtra(EXTRA_NOTIFICATION_DATA, new JSONObject(data).toString());
-        replyIntent.putExtra(EXTRA_ACTION, "reply");
+        Intent replyIntent = new Intent(context, DmReplyReceiver.class);
+        replyIntent.setAction("com.trendit.app.SEND_DM_NOTIFICATION_REPLY");
+        replyIntent.putExtra("trendit_reply_recipient_uid", recipientUid);
+        replyIntent.putExtra("trendit_reply_notification_id", notificationId);
 
-        PendingIntent replyPendingIntent = PendingIntent.getActivity(
+        PendingIntent replyPendingIntent = PendingIntent.getBroadcast(
             context, notificationId + 3, replyIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE
         );
@@ -117,13 +121,12 @@ public final class TrenditNotification {
             .addRemoteInput(remoteInput)
             .setAllowGeneratedReplies(true)
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
-            .setShowsUserInterface(true)
+            .setShowsUserInterface(false)
             .build();
 
         notification.addAction(replyAction);
         android.util.Log.i("TrenditPushDiag",
-                "Reply RemoteInput action configured; showsUserInterface=true; requestCode="
-                + (notificationId + 3));
+            "Native background DM reply receiver configured; notificationId=" + notificationId);
     }
 
     private static PendingIntent actionPendingIntent(
