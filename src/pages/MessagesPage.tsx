@@ -1011,7 +1011,7 @@ export const MessagesPage: React.FC = () => {
 
                   <button
                     type="submit"
-                    disabled={sending || isRecording || (!draftText.trim() && !selectedFile)
+                    disabled={sending || isRecording || (!draftText.trim() && !selectedFile)}
                     aria-label="Send message"
                     className="min-h-[44px] min-w-[44px] px-4 rounded-2xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-coral-500 text-white font-semibold text-sm flex items-center justify-center gap-1.5 shadow-sm hover:opacity-95 disabled:opacity-45 transition-opacity shrink-0"
                   >
