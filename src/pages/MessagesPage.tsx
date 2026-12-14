@@ -35,6 +35,8 @@ import {
   subscribeToPresence,
   subscribeToTypingState,
   updateTypingState,
+  subscribeToRecordingState,
+  updateRecordingState,
   markThreadMessagesDelivered,
   markThreadMessagesRead,
 } from '@/services/dmService';
@@ -139,6 +141,7 @@ export const MessagesPage: React.FC = () => {
   const [presenceByUid, setPresenceByUid] = useState<Record<string, DmPresence>>({});
 
   const [peerTyping, setPeerTyping] = useState(false);
+  const [peerRecording, setPeerRecording] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -251,14 +254,17 @@ export const MessagesPage: React.FC = () => {
     });
     document.addEventListener('visibilitychange', markVisibleMessagesRead);
     const unsubTyping = subscribeToTypingState(threadId, activePeerUid, (typing) => { if (active) setPeerTyping(typing); });
+    const unsubRecording = subscribeToRecordingState(threadId, activePeerUid, (recording) => { if (active) setPeerRecording(recording); });
 
     return () => {
       active = false;
       unsubMsgs();
       unsubTyping();
+      unsubRecording();
       document.removeEventListener('visibilitychange', markVisibleMessagesRead);
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
       updateTypingState(threadId, currentUid, false).catch(() => {});
+      updateRecordingState(threadId, currentUid, false).catch(() => {});
     };
   }, [activePeerUid, currentUid]);
 
@@ -461,11 +467,20 @@ export const MessagesPage: React.FC = () => {
           if (selectedPreview) URL.revokeObjectURL(selectedPreview);
           setSelectedFile(file); setSelectedMediaType('audio'); setSelectedPreview(URL.createObjectURL(file));
         }
-        setIsRecording(false); recorderRef.current = null;
+        setIsRecording(false);
+        if (currentUid && activePeerUid) updateRecordingState(dmThreadId(currentUid, activePeerUid), currentUid, false).catch(() => {});
+        recorderRef.current = null;
       };
       setRecordingSeconds(0);
-      recorder.start(); setIsRecording(true);
-    } catch (error: any) { showToast(error?.message || 'Microphone access is unavailable.', 'error'); }
+      recorder.start();
+      setIsRecording(true);
+      if (currentUid && activePeerUid) {
+        updateRecordingState(dmThreadId(currentUid, activePeerUid), currentUid, true).catch((error) => console.warn('Could not publish recording indicator:', error));
+      }
+    } catch (error: any) {
+      if (currentUid && activePeerUid) updateRecordingState(dmThreadId(currentUid, activePeerUid), currentUid, false).catch(() => {});
+      showToast(error?.message || 'Microphone access is unavailable.', 'error');
+    }
   };
 
   const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -784,7 +799,11 @@ export const MessagesPage: React.FC = () => {
                       <span className={`h-1.5 w-1.5 rounded-full ${peerPresence?.online ? 'bg-emerald-500' : 'bg-slate-400'}`} />
                       <span>{getPresenceLabel(peerPresence)}</span>
                     </div>
-                    {peerTyping && <div className="text-[11px] text-violet-500 font-semibold animate-pulse">typing…</div>}
+                    {(peerRecording || peerTyping) && (
+                      <div className="mt-0.5 text-[11px] text-violet-500 dark:text-violet-400 font-semibold animate-pulse" aria-live="polite">
+                        {peerRecording ? 'recording audio…' : 'typing…'}
+                      </div>
+                    )}
                   </div>
                 </button>
               </div>
@@ -949,7 +968,15 @@ export const MessagesPage: React.FC = () => {
 
                       <span className="mt-1 px-1 text-[11px] text-slate-400 dark:text-slate-500 tabular-nums inline-flex items-center gap-1">
                         {formatClockTime(msg.createdAt) || formatTimeAgo(msg.createdAt)}
-                        {isMine && <span title={msg.readAt ? 'Seen' : msg.deliveredAt ? 'Delivered' : 'Sent'} className={msg.readAt ? 'text-violet-500 font-bold' : 'text-slate-400'}>{msg.readAt ? '✓✓' : msg.deliveredAt ? '✓✓' : '✓'}</span>}
+                        {isMine && (
+                          <span
+                            title={msg.readAt ? 'Read' : msg.deliveredAt ? 'Delivered' : 'Sent'}
+                            aria-label={msg.readAt ? 'Read' : msg.deliveredAt ? 'Delivered' : 'Sent'}
+                            className={"font-bold tracking-[-2px] text-[13px] " + (msg.readAt ? "text-cyan-200" : msg.deliveredAt ? "text-white" : "text-white/70")}
+                          >
+                            {msg.readAt ? '✓✓' : msg.deliveredAt ? '✓✓' : '✓'}
+                          </span>
+                        )}
                       </span>
                     </div>
                   );
