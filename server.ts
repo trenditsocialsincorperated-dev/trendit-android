@@ -282,7 +282,7 @@ app.post(['/api/social-push', '/.netlify/functions/social-push'], async (req, re
 
 /** Authenticated, idempotent reply endpoint for Android notification RemoteInput. */
 app.post('/api/dm-notification-reply', async (req, res) => {
-  const match = String(req.headers.authorization || '').match(/^Bearer\\s+(.+)$/i);
+  const match = String(req.headers.authorization || '').match(/^Bearer\s+(.+)$/i);
   if (!match) return res.status(401).json({ error: 'Sign-in required.' });
   const recipientUid = String(req.body?.recipientUid || '').trim();
   const text = String(req.body?.text || '').trim();
