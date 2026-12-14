@@ -10,6 +10,7 @@ import {
   Loader2,
   LogOut,
   Moon,
+  Monitor,
   Pencil,
   Sun,
   UserCheck,
@@ -683,52 +684,30 @@ export const SettingsPage: React.FC = () => {
 
       {/* Appearance */}
       <section className="rounded-3xl bg-white dark:bg-[#11141D] border border-slate-200/85 dark:border-slate-800/85 p-5 shadow-xs">
-        <h2 className="text-base font-bold text-slate-900 dark:text-white mb-1">
-          Appearance
-        </h2>
-
+        <h2 className="text-base font-bold text-slate-900 dark:text-white mb-1">Appearance</h2>
         <p className="text-xs text-slate-500 dark:text-slate-400 mb-4">
-          Choose how Trendit looks across your feed, reels, and messages
+          System is the default. Trendit follows your device appearance unless you choose a mode here.
         </p>
-
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => setTheme('light')}
-            className={`min-h-[54px] px-4 py-3 rounded-2xl border text-left flex items-center gap-3 transition-all ${
-              theme === 'light'
-                ? 'border-violet-600 bg-violet-600/8 text-violet-700 dark:text-violet-300'
-                : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            <Sun className="w-5 h-5 text-amber-500 shrink-0" />
-
-            <div>
-              <div className="text-sm font-bold">Light Mode</div>
-              <div className="text-[11px] opacity-75">
-                Crisp daylight canvas
-              </div>
-            </div>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTheme('dark')}
-            className={`min-h-[54px] px-4 py-3 rounded-2xl border text-left flex items-center gap-3 transition-all ${
-              theme === 'dark'
-                ? 'border-violet-500 bg-violet-500/12 text-violet-700 dark:text-violet-300'
-                : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            <Moon className="w-5 h-5 text-violet-400 shrink-0" />
-
-            <div>
-              <div className="text-sm font-bold">Dark Mode</div>
-              <div className="text-[11px] opacity-75">
-                Rich obsidian night theme
-              </div>
-            </div>
-          </button>
+        <div className="grid grid-cols-3 gap-2">
+          {([
+            { value: 'system' as const, label: 'System', detail: 'Use device setting', Icon: Monitor },
+            { value: 'light' as const, label: 'Light', detail: 'Always light', Icon: Sun },
+            { value: 'dark' as const, label: 'Dark', detail: 'Always dark', Icon: Moon },
+          ]).map(({ value, label, detail, Icon }) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={theme === value}
+              onClick={() => setTheme(value)}
+              className={"min-h-[82px] px-2 py-3 rounded-2xl border text-center flex flex-col items-center justify-center gap-1.5 transition-all " + (theme === value
+                ? "border-violet-600 bg-violet-600/8 text-violet-700 dark:text-violet-300"
+                : "border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300")}
+            >
+              <Icon className="w-5 h-5" />
+              <span className="text-sm font-bold">{label}</span>
+              <span className="text-[10px] opacity-70">{detail}</span>
+            </button>
+          ))}
         </div>
       </section>
 
