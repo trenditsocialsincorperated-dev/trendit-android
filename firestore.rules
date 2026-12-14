@@ -210,9 +210,16 @@ service cloud.firestore {
         allow create, update: if isThreadParticipant(threadId)
           && request.auth.uid == userId
           && request.resource.data.keys().hasOnly([
-            'isTyping', 'updatedAt'
+            'isTyping', 'isRecording', 'updatedAt'
           ])
-          && request.resource.data.isTyping is bool
+          && (
+            !('isTyping' in request.resource.data)
+            || request.resource.data.isTyping is bool
+          )
+          && (
+            !('isRecording' in request.resource.data)
+            || request.resource.data.isRecording is bool
+          )
           && request.resource.data.updatedAt == request.time;
 
         allow delete: if isThreadParticipant(threadId)
