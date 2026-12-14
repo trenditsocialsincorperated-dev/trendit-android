@@ -6,6 +6,8 @@ import {
   Loader2,
   MessageSquarePlus,
   Music,
+  Mic,
+  Square,
   Phone,
   PhoneIncoming,
   PhoneMissed,
@@ -25,6 +27,12 @@ import {
   sendDirectMessageToUser,
   subscribeToDmInbox,
   subscribeToThreadMessages,
+  subscribeToTypingState,
+  updateTypingState,
+  subscribeToRecordingState,
+  updateRecordingState,
+  markThreadMessagesDelivered,
+  markThreadMessagesRead,
 } from '@/services/dmService';
 import { subscribeToPresence, type DmPresence } from '@/services/presenceService';
 import { uploadMediaAsset } from '@/services/mediaService';
@@ -66,6 +74,13 @@ export const MessagesPage: React.FC = () => {
   const [sending, setSending] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [followBusy, setFollowBusy] = useState(false);
+  const [peerTyping, setPeerTyping] = useState(false);
+  const [peerRecording, setPeerRecording] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -142,6 +157,12 @@ export const MessagesPage: React.FC = () => {
 
   // Load active peer profile & subscribe to real-time thread messages
   useEffect(() => {
+    if (!isRecording) return;
+    const timer = window.setInterval(() => setRecordingSeconds((seconds) => seconds + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [isRecording]);
+
+  useEffect(() => {
     if (!activePeerUid || !currentUid) {
       setPeerProfile(null);
       setMessages([]);
@@ -159,15 +180,39 @@ export const MessagesPage: React.FC = () => {
     });
 
     const threadId = dmThreadId(currentUid, activePeerUid);
+    const latestMessages: { current: DmMessage[] } = { current: [] };
+    const markVisibleMessagesRead = () => {
+      if (active && document.visibilityState === 'visible') {
+        markThreadMessagesRead(threadId, latestMessages.current, currentUid)
+          .catch((error) => console.warn('Read receipt update failed:', error));
+      }
+    };
     const unsubMsgs = subscribeToThreadMessages(threadId, (items) => {
       if (!active) return;
+      latestMessages.current = items;
       setMessages(items);
       setMessagesLoading(false);
+      markThreadMessagesDelivered(threadId, items, currentUid)
+        .catch((error) => console.warn('Delivery receipt update failed:', error));
+      markVisibleMessagesRead();
+    });
+    document.addEventListener('visibilitychange', markVisibleMessagesRead);
+    const unsubTyping = subscribeToTypingState(threadId, activePeerUid, (typing) => {
+      if (active) setPeerTyping(typing);
+    });
+    const unsubRecording = subscribeToRecordingState(threadId, activePeerUid, (recording) => {
+      if (active) setPeerRecording(recording);
     });
 
     return () => {
       active = false;
       unsubMsgs();
+      unsubTyping();
+      unsubRecording();
+      document.removeEventListener('visibilitychange', markVisibleMessagesRead);
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+      updateTypingState(threadId, currentUid, false).catch(() => {});
+      updateRecordingState(threadId, currentUid, false).catch(() => {});
     };
   }, [activePeerUid, currentUid]);
 
@@ -281,6 +326,71 @@ export const MessagesPage: React.FC = () => {
     } finally {
       setSending(false);
       setUploadPct(null);
+    }
+  };
+
+  const handleTypingChange = (value: string) => {
+    setDraftText(value);
+    if (!currentUid || !activePeerUid) return;
+    const threadId = dmThreadId(currentUid, activePeerUid);
+    updateTypingState(threadId, currentUid, true).catch(() => {});
+    if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    typingTimerRef.current = setTimeout(() => {
+      updateTypingState(threadId, currentUid, false).catch(() => {});
+    }, 1800);
+  };
+
+  const toggleVoiceRecording = async () => {
+    if (isRecording && recorderRef.current) {
+      recorderRef.current.stop();
+      return;
+    }
+    try {
+      if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+        throw new Error('Voice recording is not supported on this device.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const supportedAudioTypes = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
+      const preferredAudioType = supportedAudioTypes.find((type) => MediaRecorder.isTypeSupported?.(type));
+      const recorder = preferredAudioType
+        ? new MediaRecorder(stream, { mimeType: preferredAudioType })
+        : new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      recordingChunksRef.current = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) recordingChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(recordingChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        stream.getTracks().forEach((track) => track.stop());
+        if (blob.size > 0) {
+          const audioMimeType = blob.type || recorder.mimeType || 'audio/webm';
+          const extension = audioMimeType.includes('mp4') ? 'm4a' : audioMimeType.includes('ogg') ? 'ogg' : 'webm';
+          const file = new File([blob], 'trendit-voice-note-' + Date.now() + '.' + extension, { type: audioMimeType });
+          if (selectedPreview) URL.revokeObjectURL(selectedPreview);
+          setSelectedFile(file);
+          setSelectedMediaType('audio');
+          setSelectedPreview(URL.createObjectURL(file));
+        }
+        setIsRecording(false);
+        if (currentUid && activePeerUid) {
+          updateRecordingState(dmThreadId(currentUid, activePeerUid), currentUid, false).catch(() => {});
+        }
+        recorderRef.current = null;
+      };
+      setRecordingSeconds(0);
+      recorder.start();
+      setIsRecording(true);
+      if (currentUid && activePeerUid) {
+        updateRecordingState(dmThreadId(currentUid, activePeerUid), currentUid, true)
+          .catch((error) => console.warn('Could not publish recording indicator:', error));
+      }
+    } catch (error: any) {
+      showToast(error?.message || 'Could not start voice recording.', 'error');
+      setIsRecording(false);
+      if (currentUid && activePeerUid) {
+        updateRecordingState(dmThreadId(currentUid, activePeerUid), currentUid, false).catch(() => {});
+      }
     }
   };
 
@@ -608,6 +718,11 @@ export const MessagesPage: React.FC = () => {
                       <span aria-hidden="true">·</span>
                       <span>@{peerProfile.handle}</span>
                     </div>
+                    {(peerRecording || peerTyping) && (
+                      <div className="mt-0.5 text-[11px] text-violet-500 dark:text-violet-400 font-semibold animate-pulse" aria-live="polite">
+                        {peerRecording ? 'recording audio…' : 'typing…'}
+                      </div>
+                    )}
                   </div>
                 </button>
               </div>
@@ -773,8 +888,17 @@ export const MessagesPage: React.FC = () => {
                         )}
                       </div>
 
-                      <span className="mt-1 px-1 text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                      <span className="mt-1 px-1 text-[11px] text-slate-400 dark:text-slate-500 tabular-nums inline-flex items-center gap-1">
                         {formatClockTime(msg.createdAt) || formatTimeAgo(msg.createdAt)}
+                        {isMine && (
+                          <span
+                            title={msg.readAt ? 'Read' : msg.deliveredAt ? 'Delivered' : 'Sent'}
+                            aria-label={msg.readAt ? 'Read' : msg.deliveredAt ? 'Delivered' : 'Sent'}
+                            className={"font-bold tracking-[-2px] text-[13px] " + (msg.readAt ? "text-cyan-200" : msg.deliveredAt ? "text-white" : "text-white/70")}
+                          >
+                            {msg.readAt ? '✓✓' : msg.deliveredAt ? '✓✓' : '✓'}
+                          </span>
+                        )}
                       </span>
                     </div>
                   );
@@ -842,6 +966,13 @@ export const MessagesPage: React.FC = () => {
                   </div>
                 )}
 
+                {isRecording && (
+                  <div className="mb-3 flex items-center gap-2 rounded-xl bg-rose-500/10 px-3 py-2 text-sm text-rose-600 dark:text-rose-400">
+                    <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
+                    <span className="font-semibold">Recording voice note</span>
+                    <span className="ml-auto font-bold tabular-nums">{formatCallDuration(recordingSeconds)}</span>
+                  </div>
+                )}
                 <div className="flex items-end gap-2">
                   <input
                     ref={fileInputRef}
@@ -861,7 +992,7 @@ export const MessagesPage: React.FC = () => {
 
                   <textarea
                     value={draftText}
-                    onChange={(e) => setDraftText(e.target.value)}
+                    onChange={(e) => handleTypingChange(e.target.value)}
                     onKeyDown={handleComposerKeyDown}
                     rows={1}
                     placeholder={`Message @${peerProfile.handle}...`}
@@ -869,8 +1000,18 @@ export const MessagesPage: React.FC = () => {
                   />
 
                   <button
+                    type="button"
+                    onClick={toggleVoiceRecording}
+                    aria-label={isRecording ? 'Stop voice recording' : 'Record voice message'}
+                    title={isRecording ? 'Stop recording' : 'Record voice message'}
+                    className={'min-h-[44px] min-w-[44px] rounded-2xl border flex items-center justify-center shrink-0 ' + (isRecording ? 'bg-rose-600 text-white border-rose-600 animate-pulse' : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B0E15] text-violet-600')}
+                  >
+                    {isRecording ? <Square className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                  </button>
+
+                  <button
                     type="submit"
-                    disabled={sending || (!draftText.trim() && !selectedFile)}
+                    disabled={sending || isRecording || (!draftText.trim() && !selectedFile)
                     aria-label="Send message"
                     className="min-h-[44px] min-w-[44px] px-4 rounded-2xl bg-gradient-to-r from-violet-600 via-fuchsia-600 to-coral-500 text-white font-semibold text-sm flex items-center justify-center gap-1.5 shadow-sm hover:opacity-95 disabled:opacity-45 transition-opacity shrink-0"
                   >
