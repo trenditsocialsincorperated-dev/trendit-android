@@ -97,10 +97,29 @@ exports.handler = async (event) => {
     }
 
     const recipient = recipientSnap.data() || {};
-    const targets = [
+    const rawTargets = [
       { token: recipient.fcmToken, field: 'fcmToken', platform: 'android' },
       { token: recipient.webFcmToken, field: 'webFcmToken', platform: 'web' },
     ].filter((target) => typeof target.token === 'string' && target.token.length > 0);
+
+    // A device can accidentally have the same FCM registration stored in both
+    // platform fields (for example after switching between the app and web).
+    // Prefer the native Android data-only route for duplicate tokens so the
+    // same Android installation never receives a second auto-rendered alert.
+    const targetsByToken = new Map();
+    for (const target of rawTargets) {
+      const previous = targetsByToken.get(target.token);
+      if (!previous || target.platform === 'android') {
+        targetsByToken.set(target.token, target);
+      }
+    }
+    const targets = [...targetsByToken.values()];
+    if (rawTargets.length !== targets.length) {
+      console.info('Duplicate FCM registration deduplicated:', {
+        type, removed: rawTargets.length - targets.length,
+        selectedPlatforms: targets.map((target) => target.platform),
+      });
+    }
     if (targets.length === 0) {
       return json(200, { sent: false, reason: 'recipient-has-no-fcm-token' });
     }
