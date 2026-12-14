@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 
-type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'system' | 'dark' | 'light';
 
 interface ThemeContextValue {
   theme: ThemeMode;
@@ -9,9 +9,14 @@ interface ThemeContextValue {
   toggleTheme: () => void;
 }
 
+const getSystemPrefersDark = () =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-color-scheme: dark)').matches;
+
 const ThemeContext = createContext<ThemeContextValue>({
-  theme: 'dark',
-  isDark: true,
+  theme: 'system',
+  isDark: getSystemPrefersDark(),
   setTheme: () => {},
   toggleTheme: () => {},
 });
@@ -20,32 +25,38 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [theme, setThemeState] = useState<ThemeMode>(() => {
     try {
       const stored = localStorage.getItem('trendit_theme');
-      if (stored === 'light' || stored === 'dark') return stored;
+      if (stored === 'light' || stored === 'dark' || stored === 'system') return stored;
     } catch {}
-    return 'dark';
+    return 'system';
   });
+  const [systemDark, setSystemDark] = useState(getSystemPrefersDark);
+  const isDark = theme === 'system' ? systemDark : theme === 'dark';
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (event: MediaQueryListEvent) => setSystemDark(event.matches);
+    setSystemDark(media.matches);
+    media.addEventListener?.('change', onChange);
+    return () => media.removeEventListener?.('change', onChange);
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
+    root.classList.toggle('dark', isDark);
     try {
       localStorage.setItem('trendit_theme', theme);
       const meta = document.getElementById('meta-theme-color');
-      if (meta) {
-        meta.setAttribute('content', theme === 'dark' ? '#090B10' : '#F8FAFC');
-      }
+      if (meta) meta.setAttribute('content', isDark ? '#090B10' : '#F8FAFC');
+      root.style.colorScheme = isDark ? 'dark' : 'light';
     } catch {}
-  }, [theme]);
+  }, [theme, isDark]);
 
   const setTheme = (mode: ThemeMode) => setThemeState(mode);
   const toggleTheme = () => setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
 
   return (
-    <ThemeContext.Provider value={{ theme, isDark: theme === 'dark', setTheme, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, isDark, setTheme, toggleTheme }}>
       {children}
     </ThemeContext.Provider>
   );
