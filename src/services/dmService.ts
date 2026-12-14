@@ -325,12 +325,21 @@ export function subscribeToTypingState(
 
 export async function updateTypingState(threadId: string, uid: string, isTyping: boolean): Promise<void> {
   if (!threadId || !uid) return;
-  const ref = doc(db, 'dmThreads', threadId, 'typing', uid);
-  if (isTyping) {
-    await setDoc(ref, { isTyping: true, updatedAt: serverTimestamp() }, { merge: true });
-  } else {
-    await setDoc(ref, { isTyping: false, updatedAt: serverTimestamp() }, { merge: true });
-  }
+  await setDoc(doc(db, 'dmThreads', threadId, 'typing', uid), { isTyping, updatedAt: serverTimestamp() }, { merge: true });
+}
+
+export function subscribeToRecordingState(threadId: string, peerUid: string, onUpdate: (recording: boolean) => void): Unsubscribe {
+  return onSnapshot(doc(db, 'dmThreads', threadId, 'typing', peerUid), (snapshot) => {
+    onUpdate(snapshot.exists() && snapshot.data().isRecording === true);
+  }, (error) => {
+    console.warn('Recording indicator listener error:', error);
+    onUpdate(false);
+  });
+}
+
+export async function updateRecordingState(threadId: string, uid: string, isRecording: boolean): Promise<void> {
+  if (!threadId || !uid) return;
+  await setDoc(doc(db, 'dmThreads', threadId, 'typing', uid), { isRecording, updatedAt: serverTimestamp() }, { merge: true });
 }
 
 /** Recipient-only receipt writes. Firestore rules must permit only these two timestamp fields. */
