@@ -7,6 +7,9 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.trendit.app.DirectMessageActivity
@@ -82,7 +85,12 @@ class TrenditMessagingService : FirebaseMessagingService() {
         }
     }
 
-    override fun onNewToken(token: String) { super.onNewToken(token) }
+    override fun onNewToken(token: String) {
+        super.onNewToken(token)
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        FirebaseFirestore.getInstance().collection("users").document(uid)
+            .set(mapOf("fcmToken" to token), SetOptions.merge())
+    }
 
     companion object {
         private const val CALL_CHANNEL = "trendit_native_calls"
