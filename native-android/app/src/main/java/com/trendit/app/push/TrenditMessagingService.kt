@@ -14,7 +14,6 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.trendit.app.DirectMessageActivity
 import com.trendit.app.IncomingCallActivity
-import com.trendit.app.R
 
 class TrenditMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
@@ -40,7 +39,7 @@ class TrenditMessagingService : FirebaseMessagingService() {
         }
         val pending = PendingIntent.getActivity(this, CALL_NOTIFICATION_ID, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(this, CALL_CHANNEL)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(android.R.drawable.sym_call_incoming)
             .setContentTitle("Incoming Trendit call")
             .setContentText("$caller is calling you")
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -67,7 +66,7 @@ class TrenditMessagingService : FirebaseMessagingService() {
         val requestCode = (threadId.ifBlank { senderUid }).hashCode()
         val pending = PendingIntent.getActivity(this, requestCode, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(this, DM_CHANNEL)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(android.R.drawable.sym_action_chat)
             .setContentTitle(senderName)
             .setContentText(data["body"] ?: data["text"] ?: message.notification?.body ?: "You received a message")
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
