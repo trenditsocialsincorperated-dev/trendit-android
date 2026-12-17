@@ -1,5 +1,7 @@
 package com.trendit.app.ui
 
+import android.content.Intent
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +45,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalContext
+import com.trendit.app.DirectMessageActivity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.firebase.auth.FirebaseAuth
@@ -213,7 +217,16 @@ private fun MainShell(user: FirebaseUser, onSignOut: () -> Unit) {
                     FeatureCard("Your existing account", user.email ?: user.uid)
                     FeatureCard("Next up", "Live feed, messaging, notifications and calls.")
                 }
-                MainTab.Messages -> EmptyFeature("Messages", "Your conversations will appear here.")
+                MainTab.Messages -> {
+                    val context = LocalContext.current
+                    NativeMessagesInbox { threadId, otherUid, name ->
+                        context.startActivity(Intent(context, DirectMessageActivity::class.java).apply {
+                            putExtra("threadId", threadId)
+                            putExtra("senderUid", otherUid)
+                            putExtra("senderName", name)
+                        })
+                    }
+                }
                 MainTab.Calls -> EmptyFeature("Calls", "Voice and video calling will be connected to Agora.")
                 MainTab.Profile -> EmptyFeature("Your profile", user.displayName ?: user.email ?: "Trendit member")
             }
