@@ -33,8 +33,8 @@ class DirectMessageActivity : ComponentActivity() {
         setContent {
             TrenditTheme {
                 NativeDirectMessageScreen(
-                    senderUid = intent.getStringExtra("senderUid").orEmpty(),
-                    threadId = intent.getStringExtra("threadId").orEmpty(),
+                    senderUid = senderUid,
+                    threadId = threadId,
                     senderName = intent.getStringExtra("senderName") ?: "Trendit user",
                     onBack = { finish() }
                 )
