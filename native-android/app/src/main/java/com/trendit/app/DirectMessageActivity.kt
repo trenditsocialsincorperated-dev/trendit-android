@@ -30,6 +30,12 @@ private data class NativeMessage(val id: String, val senderUid: String, val text
 class DirectMessageActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val senderUid = intent.getStringExtra("senderUid").orEmpty()
+        val suppliedThreadId = intent.getStringExtra("threadId").orEmpty()
+        val currentUid = FirebaseAuth.getInstance().currentUser?.uid.orEmpty()
+        val threadId = suppliedThreadId.ifBlank {
+            listOf(currentUid, senderUid).filter { it.isNotBlank() }.sorted().joinToString("_")
+        }
         setContent {
             TrenditTheme {
                 NativeDirectMessageScreen(
