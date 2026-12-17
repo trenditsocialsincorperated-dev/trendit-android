@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.messaging.FirebaseMessaging
 import com.trendit.app.ui.theme.TrenditCoral
 import com.trendit.app.ui.theme.TrenditInk
 import com.trendit.app.ui.theme.TrenditMuted
@@ -67,6 +69,14 @@ fun TrenditApp() {
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             user = firebaseAuth.currentUser
+            firebaseAuth.currentUser?.uid?.let { uid ->
+                FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                    if (token.isNotBlank()) {
+                        FirebaseFirestore.getInstance().collection("users").document(uid)
+                            .set(mapOf("fcmToken" to token), com.google.firebase.firestore.SetOptions.merge())
+                    }
+                }
+            }
             loading = false
         }
         auth.addAuthStateListener(listener)
