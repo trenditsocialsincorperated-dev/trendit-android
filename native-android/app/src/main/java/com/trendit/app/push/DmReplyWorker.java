@@ -40,12 +40,13 @@ public final class DmReplyWorker extends Worker {
         final int notificationId = getInputData().getInt(KEY_NOTIFICATION_ID, 0);
         if (recipient == null || text == null || text.trim().isEmpty() || messageId == null) return Result.failure();
         try {
-            String refreshToken = CallAuthStore.read(getApplicationContext());
-            if (refreshToken == null || refreshToken.isEmpty()) {
+            com.google.firebase.auth.FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
+            if (user == null) {
                 updateNotification(notificationId, "Open Trendit and sign in to send this reply.");
                 return Result.failure();
             }
-            String idToken = exchangeRefreshToken(refreshToken);
+            String idToken = Tasks.await(user.getIdToken(false)).getToken();
+            if (idToken == null || idToken.isEmpty()) return Result.retry();
             JSONObject payload = new JSONObject();
             payload.put("recipientUid", recipient);
             payload.put("text", text);
