@@ -66,7 +66,7 @@ dependencies {
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-messaging")
     implementation("androidx.work:work-runtime:2.10.1")
-    implementation("com.google.guava:listenablefuture:1.0")
+    implementation("com.google.guava:guava:33.4.8-android")
     implementation("io.agora.rtc:full-sdk:4.7.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
