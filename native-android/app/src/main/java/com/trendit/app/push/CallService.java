@@ -203,13 +203,7 @@ public class CallService extends Service {
     private void answerCall(String callId) {
         IncomingCallService.stop(getApplicationContext(), callId);
         try {
-            String refreshToken = CallAuthStore.read(getApplicationContext());
-            if (refreshToken == null || refreshToken.isEmpty()) {
-                throw new Exception("Open Trendit and sign in once before answering calls.");
-            }
-
-            CallBackendClient.Session session = CallBackendClient.refreshSession(refreshToken);
-            CallAuthStore.save(getApplicationContext(), session.refreshToken);
+            CallBackendClient.Session session = CallAuthStore.getSession(getApplicationContext());
             CallBackendClient.CallData call = CallBackendClient.getCall(session.idToken, callId);
             if (!session.uid.equals(call.calleeUid)) throw new Exception("This call belongs to a different account.");
             if (!"calling".equals(call.status) && !"ringing".equals(call.status)) {
@@ -251,12 +245,7 @@ public class CallService extends Service {
 
     private void startOutgoingCall(String callId) {
         try {
-            String refreshToken = CallAuthStore.read(getApplicationContext());
-            if (refreshToken == null || refreshToken.isEmpty()) {
-                throw new Exception("Open Trendit and sign in once before placing calls.");
-            }
-            CallBackendClient.Session session = CallBackendClient.refreshSession(refreshToken);
-            CallAuthStore.save(getApplicationContext(), session.refreshToken);
+            CallBackendClient.Session session = CallAuthStore.getSession(getApplicationContext());
             CallBackendClient.CallData call = CallBackendClient.getCall(session.idToken, callId);
             if (!session.uid.equals(call.callerUid)) throw new Exception("This call belongs to a different account.");
             if (!"calling".equals(call.status) && !"ringing".equals(call.status)
@@ -395,10 +384,7 @@ public class CallService extends Service {
 
     private void timeoutOutgoingCall(String callId) {
         try {
-            String refreshToken = CallAuthStore.read(getApplicationContext());
-            if (refreshToken == null || refreshToken.isEmpty()) throw new Exception("Call session expired.");
-            CallBackendClient.Session session = CallBackendClient.refreshSession(refreshToken);
-            CallAuthStore.save(getApplicationContext(), session.refreshToken);
+            CallBackendClient.Session session = CallAuthStore.getSession(getApplicationContext());
             CallBackendClient.CallData call = CallBackendClient.getCall(session.idToken, callId);
             if (!session.uid.equals(call.callerUid)) throw new Exception("Call owner changed.");
             if ("accepted".equals(call.status)) {
@@ -429,10 +415,7 @@ public class CallService extends Service {
 
     private void markCallFailed(String callId, boolean outgoing) {
         try {
-            String refreshToken = CallAuthStore.read(getApplicationContext());
-            if (refreshToken == null || refreshToken.isEmpty()) return;
-            CallBackendClient.Session session = CallBackendClient.refreshSession(refreshToken);
-            CallAuthStore.save(getApplicationContext(), session.refreshToken);
+            CallBackendClient.Session session = CallAuthStore.getSession(getApplicationContext());
             CallBackendClient.CallData call = CallBackendClient.getCall(session.idToken, callId);
             String recipientUid;
             if (outgoing && session.uid.equals(call.callerUid)) {
@@ -459,10 +442,8 @@ public class CallService extends Service {
 
     private void endCall(String callId, String status) {
         try {
-            String refreshToken = CallAuthStore.read(getApplicationContext());
-            if (refreshToken != null && !refreshToken.isEmpty() && callId != null && !callId.isEmpty()) {
-                CallBackendClient.Session session = CallBackendClient.refreshSession(refreshToken);
-                CallAuthStore.save(getApplicationContext(), session.refreshToken);
+            if (callId != null && !callId.isEmpty()) {
+                CallBackendClient.Session session = CallAuthStore.getSession(getApplicationContext());
                 CallBackendClient.CallData call = CallBackendClient.getCall(session.idToken, callId);
                 if ((session.uid.equals(call.calleeUid) || session.uid.equals(call.callerUid))
                         && ("calling".equals(call.status) || "ringing".equals(call.status)
