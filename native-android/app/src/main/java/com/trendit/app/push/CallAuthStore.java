@@ -13,6 +13,8 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.android.gms.tasks.Tasks;
 
 /** Stores the Firebase refresh token encrypted with a non-exportable Android Keystore key. */
 public final class CallAuthStore {
@@ -97,6 +99,14 @@ public final class CallAuthStore {
             java.util.Arrays.fill(iv, (byte) 0);
             java.util.Arrays.fill(encrypted, (byte) 0);
         }
+    }
+
+    public static CallBackendClient.Session getSession(Context context) throws Exception {
+        com.google.firebase.auth.FirebaseUser user = FirebaseAuth.getInstance().getCurrentUser();
+        if (user == null) throw new IllegalStateException("Sign in to Trendit before using calls.");
+        String idToken = Tasks.await(user.getIdToken(false)).getToken();
+        if (idToken == null || idToken.isEmpty()) throw new IllegalStateException("Could not obtain a Firebase session.");
+        return new CallBackendClient.Session(idToken, user.getUid(), "");
     }
 
     public static void clear(Context context) {
