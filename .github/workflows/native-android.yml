@@ -59,7 +59,7 @@ jobs:
 
       - name: Build original Android app
         working-directory: android
-        run: ./gradlew --no-daemon clean assembleDebug
+        run: chmod +x ./gradlew && ./gradlew --no-daemon clean assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
