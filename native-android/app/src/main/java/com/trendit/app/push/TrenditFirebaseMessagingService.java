@@ -4,6 +4,9 @@ import android.content.Intent;
 import android.os.Build;
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.SetOptions;
 
 public class TrenditFirebaseMessagingService extends FirebaseMessagingService {
     @Override
@@ -63,5 +66,10 @@ public class TrenditFirebaseMessagingService extends FirebaseMessagingService {
     @Override
     public void onNewToken(String token) {
         super.onNewToken(token);
+        String uid = FirebaseAuth.getInstance().getCurrentUser() == null ? null : FirebaseAuth.getInstance().getCurrentUser().getUid();
+        if (uid != null && token != null && !token.isEmpty()) {
+            FirebaseFirestore.getInstance().collection("users").document(uid)
+                    .set(java.util.Collections.singletonMap("fcmToken", token), SetOptions.merge());
+        }
     }
 }
