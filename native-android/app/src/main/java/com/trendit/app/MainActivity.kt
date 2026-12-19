@@ -11,14 +11,21 @@ import com.trendit.app.ui.TrenditApp
 import com.trendit.app.ui.theme.TrenditTheme
 
 class MainActivity : ComponentActivity() {
+    private val authListener = FirebaseAuth.AuthStateListener { syncPushToken() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        FirebaseAuth.getInstance().addAuthStateListener(authListener)
         setContent {
             TrenditTheme {
                 TrenditApp()
             }
         }
+    }
+
+    override fun onDestroy() {
+        FirebaseAuth.getInstance().removeAuthStateListener(authListener)
+        super.onDestroy()
     }
 
     override fun onResume() {
