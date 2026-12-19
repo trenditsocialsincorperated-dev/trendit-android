@@ -10,6 +10,7 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.RemoteInput;
 import com.trendit.app.MainActivity;
+import com.trendit.app.DirectMessageActivity;
 import java.util.Map;
 import org.json.JSONObject;
 
@@ -36,7 +37,13 @@ public final class TrenditNotification {
                 + ", isDm=" + "dm".equals(type));
         int notificationId = (int) (System.currentTimeMillis() & 0x7fffffff);
 
-        Intent openIntent = new Intent(context, MainActivity.class);
+        boolean isDirectMessage = "dm".equals(type) || "message".equals(type);
+        Intent openIntent = new Intent(context, isDirectMessage ? DirectMessageActivity.class : MainActivity.class);
+        if (isDirectMessage) {
+            openIntent.putExtra("senderUid", data.get("senderUid"));
+            openIntent.putExtra("threadId", data.get("threadId") == null ? data.get("conversationId") : data.get("threadId"));
+            openIntent.putExtra("senderName", data.get("senderName"));
+        }
         openIntent.setAction(ACTION_OPEN_NOTIFICATION);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
         openIntent.putExtra(EXTRA_NOTIFICATION_DATA, new JSONObject(data).toString());
