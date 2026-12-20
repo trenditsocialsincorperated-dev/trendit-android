@@ -1,5 +1,7 @@
 name: Trendit Android (React + Vite)
 
+run-name: Trendit React APK • ${{ github.event_name }} • ${{ github.ref_name }}
+
 on:
   push:
     branches:
@@ -24,6 +26,11 @@ on:
       - "vite.config.ts"
       - ".github/workflows/native-android.yml"
   workflow_dispatch:
+    inputs:
+      rebuild_reason:
+        description: 'Optional reason for this manual APK build'
+        required: false
+        type: string
 
 permissions:
   contents: read
