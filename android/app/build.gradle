@@ -16,7 +16,21 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        debug {
+            def stableDebugKeystore = System.getenv("ANDROID_DEBUG_KEYSTORE_PATH")
+            if (stableDebugKeystore != null && !stableDebugKeystore.isEmpty()) {
+                storeFile file(stableDebugKeystore)
+                storePassword "android"
+                keyAlias "AndroidDebugKey"
+                keyPassword "android"
+            }
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
