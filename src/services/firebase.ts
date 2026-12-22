@@ -25,10 +25,7 @@ export const firebaseConfig = {
 export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 function createFirebaseAuth() {
-  // Capacitor runs inside Android WebView. Use the browser-local persistence
-  // adapter there instead of IndexedDB: WebView/Capacitor lifecycle changes can
-  // leave IndexedDB auth persistence unavailable during sign-in or token refresh.
-  // Firebase still stores the session in the app's private WebView storage.
+  // Capacitor uses the Firebase JS SDK session for AuthContext, Firestore and Storage.
   return getAuth(app);
 }
 
