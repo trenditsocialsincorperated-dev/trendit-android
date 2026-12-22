@@ -4,7 +4,6 @@ import { Capacitor } from '@capacitor/core';
 import {
   getAuth,
   initializeAuth,
-  indexedDBLocalPersistence,
   setPersistence,
   browserLocalPersistence
 } from 'firebase/auth';
@@ -26,24 +25,10 @@ export const firebaseConfig = {
 export const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
 function createFirebaseAuth() {
-  if (Capacitor.isNativePlatform()) {
-    try {
-      return initializeAuth(app, {
-        persistence: indexedDBLocalPersistence
-      });
-    } catch (error) {
-      // Auth may already have been initialized by another module.
-      if (
-        error instanceof Error &&
-        (error as { code?: string }).code === 'auth/already-initialized'
-      ) {
-        return getAuth(app);
-      }
-
-      throw error;
-    }
-  }
-
+  // Capacitor runs inside Android WebView. Use the browser-local persistence
+  // adapter there instead of IndexedDB: WebView/Capacitor lifecycle changes can
+  // leave IndexedDB auth persistence unavailable during sign-in or token refresh.
+  // Firebase still stores the session in the app's private WebView storage.
   const webAuth = getAuth(app);
 
   setPersistence(webAuth, browserLocalPersistence).catch((error) => {
