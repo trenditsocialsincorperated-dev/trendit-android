@@ -114,10 +114,10 @@ export async function loginWithEmail(
   await authReady;
   try {
     const cred = await signInWithEmailAndPassword(
-    auth,
-    email.trim(),
-    password
-  );
+      auth,
+      email.trim(),
+      password
+    );
 
     await ensureUserProfileDocument(cred.user);
     return cred.user;
