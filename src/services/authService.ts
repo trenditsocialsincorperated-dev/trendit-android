@@ -25,7 +25,7 @@ import {
   serverTimestamp
 } from 'firebase/firestore';
 
-import { auth, db } from './firebase';
+import { auth, authReady, db } from './firebase';
 import type { UserProfile } from '@/types';
 
 export interface RegisterPayload {
@@ -111,15 +111,28 @@ export async function loginWithEmail(
   email: string,
   password: string
 ): Promise<User> {
-  const cred = await signInWithEmailAndPassword(
+  await authReady;
+  try {
+    const cred = await signInWithEmailAndPassword(
     auth,
     email.trim(),
     password
   );
 
-  await ensureUserProfileDocument(cred.user);
-
-  return cred.user;
+    await ensureUserProfileDocument(cred.user);
+    return cred.user;
+  } catch (error: any) {
+    // Keep the underlying Firebase code/details in Logcat so the Android-only
+    // error can be diagnosed without exposing credentials or tokens.
+    console.error('Trendit email sign-in failed:', {
+      code: error?.code ?? null,
+      message: error?.message ?? String(error),
+      name: error?.name ?? null,
+      customData: error?.customData ?? null,
+      stack: error?.stack ?? null,
+    });
+    throw error;
+  }
 }
 
 export async function registerWithEmail(
