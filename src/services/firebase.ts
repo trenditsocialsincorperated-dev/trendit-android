@@ -40,6 +40,13 @@ function createFirebaseAuth() {
 
 export const auth = createFirebaseAuth();
 
+// Wait for WebView persistence initialization before starting email/password
+// operations. Firebase persistence setup is asynchronous and must not race sign-in.
+export const authReady: Promise<void> = setPersistence(auth, browserLocalPersistence)
+  .catch((error) => {
+    console.error('Firebase Auth persistence initialization failed:', error);
+  });
+
 export const db = getFirestore(app);
 export const storage = getStorage(app);
 
