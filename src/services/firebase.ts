@@ -29,13 +29,7 @@ function createFirebaseAuth() {
   // adapter there instead of IndexedDB: WebView/Capacitor lifecycle changes can
   // leave IndexedDB auth persistence unavailable during sign-in or token refresh.
   // Firebase still stores the session in the app's private WebView storage.
-  const webAuth = getAuth(app);
-
-  setPersistence(webAuth, browserLocalPersistence).catch((error) => {
-    console.warn('Auth persistence setup notice:', error);
-  });
-
-  return webAuth;
+  return getAuth(app);
 }
 
 export const auth = createFirebaseAuth();
