@@ -32,8 +32,6 @@ jobs:
   build:
     name: Build current Trendit Android app
     runs-on: ubuntu-latest
-    env:
-      ANDROID_DEBUG_KEYSTORE_PATH: ${{ runner.temp }}/trendit-debug.keystore
     steps:
       - name: Checkout Trendit
         uses: actions/checkout@v4
@@ -55,6 +53,7 @@ jobs:
       - name: Restore stable Android debug keystore
         env:
           ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+          ANDROID_DEBUG_KEYSTORE_PATH: ${{ runner.temp }}/trendit-debug.keystore
         run: |
           if [ -z "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
             echo "::error::ANDROID_DEBUG_KEYSTORE_BASE64 secret is missing."
