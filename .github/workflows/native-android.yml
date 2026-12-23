@@ -85,7 +85,25 @@ jobs:
           assert config.get("project_info", {}).get("project_id") == "trend-it-c7ea4", "Unexpected Firebase project"
           clients = config.get("client", [])
           assert any(c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.trendit.app" for c in clients), "Firebase config missing com.trendit.app"
-          print("Firebase project and Android package verified.")
+          expected_sha1 = "21c1b8fbd61b0c2302b5e743d8bbb6aef2a9a4de"
+          android_clients = [
+              c for c in clients
+              if c.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.trendit.app"
+          ]
+          cert_hashes = {
+              oauth.get("android_info", {}).get("certificate_hash", "").lower()
+              for client in android_clients
+              for oauth in client.get("oauth_client", [])
+              if oauth.get("client_type") == 1
+          }
+          print("Firebase Android OAuth certificate hashes:", sorted(cert_hashes))
+          if expected_sha1 not in cert_hashes:
+              raise SystemExit(
+                  "Firebase config is missing the GitHub Actions APK signing SHA-1 "
+                  "(21c1b8fbd61b0c2302b5e743d8bbb6aef2a9a4de). Update the Android "
+                  "OAuth client and FIREBASE_GOOGLE_SERVICES_JSON secret."
+              )
+          print("Firebase project, package, and APK signing certificate verified.")
           PY
 
       - name: Build web assets
