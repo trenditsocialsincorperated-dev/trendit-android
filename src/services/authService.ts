@@ -196,9 +196,12 @@ async function signInWithOAuthProvider(
  */
 export async function loginWithGoogle(): Promise<User | null> {
   if (Capacitor.isNativePlatform()) {
+    // Credential Manager has been failing on some Android devices with
+    // GetCredentialCancellationException ([16] Account reauth failed).
+    // Use the plugin's supported legacy Google sign-in flow on Android instead.
     const nativeResult = await FirebaseAuthentication.signInWithGoogle({
       skipNativeAuth: true,
-      useCredentialManager: true
+      useCredentialManager: false
     });
 
     const idToken = nativeResult.credential?.idToken;
