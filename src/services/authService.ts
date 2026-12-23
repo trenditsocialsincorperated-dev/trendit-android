@@ -199,10 +199,25 @@ export async function loginWithGoogle(): Promise<User | null> {
     // Credential Manager has been failing on some Android devices with
     // GetCredentialCancellationException ([16] Account reauth failed).
     // Use the plugin's supported legacy Google sign-in flow on Android instead.
-    const nativeResult = await FirebaseAuthentication.signInWithGoogle({
-      skipNativeAuth: true,
-      useCredentialManager: false
-    });
+    let nativeResult;
+    try {
+      nativeResult = await FirebaseAuthentication.signInWithGoogle({
+        skipNativeAuth: true,
+        useCredentialManager: false
+      });
+    } catch (error: any) {
+      // Capture the native Google SDK's actual status details. The UI's
+      // compact toast can otherwise reduce Android status code 10 to "10:".
+      console.error('Trendit native Google sign-in failed:', {
+        code: error?.code ?? null,
+        message: error?.message ?? String(error),
+        name: error?.name ?? null,
+        stack: error?.stack ?? null,
+        nativeError: error?.error ?? null,
+        data: error?.data ?? null,
+      });
+      throw error;
+    }
 
     const idToken = nativeResult.credential?.idToken;
 
