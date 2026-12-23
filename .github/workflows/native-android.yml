@@ -121,11 +121,27 @@ jobs:
       - name: Sync Android project
         run: npx cap sync android
 
-      - name: Build debug APK
+      - name: Build debug APK (retry transient Maven rate limits)
         working-directory: android
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon clean assembleDebug
+          attempt=1
+          max_attempts=4
+          while [ "$attempt" -le "$max_attempts" ]; do
+            echo "Gradle build attempt $attempt/$max_attempts"
+            if ./gradlew --no-daemon --max-workers=2 clean assembleDebug; then
+              echo "Gradle build succeeded."
+              exit 0
+            fi
+            if [ "$attempt" -eq "$max_attempts" ]; then
+              echo "::error::Gradle build failed after $max_attempts attempts."
+              exit 1
+            fi
+            delay=$((attempt * 20))
+            echo "Build failed; waiting ${delay}s before retrying transient dependency/repository errors."
+            sleep "$delay"
+            attempt=$((attempt + 1))
+          done
 
       - name: Verify APK and its actual signing certificate
         run: |
