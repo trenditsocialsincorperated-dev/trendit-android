@@ -131,17 +131,20 @@ jobs:
         run: |
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
-          CERT_INFO="$(keytool -printcert -jarfile "$APK")"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          test -x "$APKSIGNER"
+          CERT_INFO="$("$APKSIGNER" verify --print-certs "$APK")"
           echo "$CERT_INFO"
-          APK_SHA1="$(printf '%s\n' "$CERT_INFO" | awk -F': ' '/SHA1:/{print tolower($2); exit}' | tr -d ':')"
+          APK_SHA1="$(printf '%s\n' "$CERT_INFO" | grep -i 'certificate SHA-1 digest:' | head -1 | sed 's/.*: *//' | tr -cd '[:xdigit:]' | tr '[:upper:]' '[:lower:]')"
           EXPECTED_SHA1="21c1b8fbd61b0c2302b5e743d8bbb6aef2a9a4de"
           echo "Actual APK signer SHA-1: $APK_SHA1"
           if [ -z "$APK_SHA1" ]; then
-            echo "::error::Could not extract the APK signer SHA-1."
+            echo "::error::Could not extract the APK signer SHA-1 from apksigner output."
             exit 1
           fi
           if [ "$APK_SHA1" != "$EXPECTED_SHA1" ]; then
-            echo "::error::APK was not signed with the Firebase-registered Trendit debug certificate."
+            echo "::error::APK signer SHA-1 does not match Firebase's registered certificate."
             exit 1
           fi
 
