@@ -63,11 +63,17 @@ jobs:
           test -s "$ANDROID_DEBUG_KEYSTORE_PATH"
           ACTUAL_SHA1="$(keytool -list -v -keystore "$ANDROID_DEBUG_KEYSTORE_PATH" -storepass android -alias AndroidDebugKey | awk -F': ' '/SHA1:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           EXPECTED_SHA1="21c1b8fbd61b0c2302b5e743d8bbb6aef2a9a4de"
-          echo "Debug signing SHA-1: $ACTUAL_SHA1"
+          echo "Restored debug keystore SHA-1: $ACTUAL_SHA1"
           if [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
             echo "::error::Debug keystore does not match the known Trendit signing certificate."
             exit 1
           fi
+          # Gradle's assembleDebug task uses $HOME/.android/debug.keystore by default.
+          # Merely restoring a keystore under runner.temp does NOT make Gradle use it.
+          mkdir -p "$HOME/.android"
+          install -m 600 "$ANDROID_DEBUG_KEYSTORE_PATH" "$HOME/.android/debug.keystore"
+          INSTALLED_SHA1="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias AndroidDebugKey | awk -F': ' '/SHA1:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          test "$INSTALLED_SHA1" = "$EXPECTED_SHA1"
 
       - name: Restore Firebase Android configuration
         env:
@@ -121,8 +127,18 @@ jobs:
           chmod +x ./gradlew
           ./gradlew --no-daemon clean assembleDebug
 
-      - name: Verify APK
-        run: test -s android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify APK and its actual signing certificate
+        run: |
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          APK_SHA1="$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-1 digest:/{print tolower($2); exit}' | tr -d ':')"
+          EXPECTED_SHA1="21c1b8fbd61b0c2302b5e743d8bbb6aef2a9a4de"
+          echo "Actual APK signer SHA-1: $APK_SHA1"
+          if [ "$APK_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "::error::APK was not signed with the Firebase-registered Trendit debug certificate."
+            exit 1
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
