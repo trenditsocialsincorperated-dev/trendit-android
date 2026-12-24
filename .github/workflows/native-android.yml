@@ -121,6 +121,24 @@ jobs:
       - name: Sync Android project
         run: npx cap sync android
 
+      - name: Install the official Trendit launcher artwork
+        run: |
+          # Use the exact artwork already shipped by the web app, not a hand-drawn substitute
+          test -s public/icon-512.png
+          mkdir -p android/app/src/main/res/drawable-nodpi
+          rm -f android/app/src/main/res/drawable/trendit_launcher_icon.xml
+          cp public/icon-512.png android/app/src/main/res/drawable-nodpi/trendit_launcher_icon.png
+          python3 - <<'PY'
+          import struct
+          from pathlib import Path
+          icon = Path("android/app/src/main/res/drawable-nodpi/trendit_launcher_icon.png")
+          data = icon.read_bytes()
+          assert data[:8] == b"\\x89PNG\\r\\n\\x1a\\n", "Trendit launcher artwork is not a PNG"
+          width, height = struct.unpack(">II", data[16:24])
+          assert width == height and width >= 192, f"Unexpected launcher icon dimensions: {width}x{height}"
+          print(f"Using official Trendit launcher artwork: {width}x{height}")
+          PY
+
       - name: Build debug APK (retry transient Maven rate limits)
         working-directory: android
         run: |
