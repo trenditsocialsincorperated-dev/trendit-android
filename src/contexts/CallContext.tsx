@@ -184,6 +184,29 @@ export const CallProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
 
           const callId = change.doc.id;
+          // Firestore may replay cached/offline call documents when the app reconnects.
+          // A call invite is valid for the same 45-second window as the caller timeout.
+          const createdAtMs = data.createdAt?.toMillis?.() ??
+            (data.createdAt instanceof Date ? data.createdAt.getTime() : 0);
+          const callAgeMs = createdAtMs > 0 ? Date.now() - createdAtMs : Number.POSITIVE_INFINITY;
+          if (createdAtMs <= 0 || callAgeMs > 45_000 || callAgeMs < -120_000) {
+            if (createdAtMs > 0 && callAgeMs > 45_000) {
+              try {
+                await runTransaction(db, async (transaction) => {
+                  const callRef = doc(db, 'calls', callId);
+                  const latest = await transaction.get(callRef);
+                  if (latest.exists() && ['calling', 'ringing'].includes(String(latest.data().status))) {
+                    transaction.update(callRef, { status: 'unavailable', endedAt: serverTimestamp() });
+                  }
+                });
+                await sendCallStatusPush(data.callerUid, callId, 'unavailable').catch(() => {});
+              } catch (error) {
+                console.warn('Could not expire stale incoming call:', error);
+              }
+            }
+            console.info('Ignoring stale or undated incoming call:', { callId, callAgeMs });
+            return;
+          }
           activeCallIdRef.current = callId;
           if (data.status === 'calling') {
             try {
