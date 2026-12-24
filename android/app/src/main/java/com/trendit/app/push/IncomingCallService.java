@@ -36,14 +36,24 @@ public class IncomingCallService extends Service {
     @Override public void onCreate() { super.onCreate(); createChannel(); }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+        // Never resurrect a call alert when Android recreates this service without
+        // its original intent. A ringing service must only start from a fresh FCM invite.
+        if (intent == null) {
+            stopAlert();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_STOP.equals(intent.getAction())) {
             String requestedCallId = intent.getStringExtra("callId");
             if (requestedCallId == null || requestedCallId.isEmpty() || requestedCallId.equals(activeCallId)) stopAlert();
             return START_NOT_STICKY;
         }
-        String caller = intent == null ? "Trendit user" : intent.getStringExtra("callerName");
-        String callId = intent == null ? "" : intent.getStringExtra("callId");
-        String callType = intent == null ? "audio" : intent.getStringExtra("callType");
+        if (!ACTION_START.equals(intent.getAction())) {
+            stopAlert();
+            return START_NOT_STICKY;
+        }
+        String caller = intent.getStringExtra("callerName");
+        String callId = intent.getStringExtra("callId");
+        String callType = intent.getStringExtra("callType");
         if (callId == null) callId = "";
         activeCallType = "video".equalsIgnoreCase(callType) ? "video" : "audio";
         if (!activeCallId.isEmpty() && !activeCallId.equals(callId)) stopRingtone();
@@ -68,7 +78,7 @@ public class IncomingCallService extends Service {
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         else startForeground(NOTIFICATION_ID, notification);
         startRingtone();
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     private PendingIntent callActionIntent(String callId, String callerName, String action, int requestCode) {
