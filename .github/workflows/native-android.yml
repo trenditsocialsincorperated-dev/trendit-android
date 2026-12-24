@@ -133,7 +133,7 @@ jobs:
           from pathlib import Path
           icon = Path("android/app/src/main/res/drawable-nodpi/trendit_launcher_icon.png")
           data = icon.read_bytes()
-          assert data[:8] == b"\\x89PNG\\r\\n\\x1a\\n", "Trendit launcher artwork is not a PNG"
+          assert data[:8] == bytes([137, 80, 78, 71, 13, 10, 26, 10]), "Trendit launcher artwork is not a PNG"
           width, height = struct.unpack(">II", data[16:24])
           assert width == height and width >= 192, f"Unexpected launcher icon dimensions: {width}x{height}"
           print(f"Using official Trendit launcher artwork: {width}x{height}")
@@ -165,6 +165,9 @@ jobs:
         run: |
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
           test -s "$APK"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name aapt | sort -V | tail -1)"
+          "$AAPT" dump badging "$APK" | grep -F "trendit_launcher_icon.png" >/dev/null || { echo "::error::APK does not resolve the official Trendit launcher PNG."; exit 1; }
+          echo "APK launcher resource resolves to the official Trendit PNG."
           BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
           APKSIGNER="$BUILD_TOOLS/apksigner"
           test -x "$APKSIGNER"
