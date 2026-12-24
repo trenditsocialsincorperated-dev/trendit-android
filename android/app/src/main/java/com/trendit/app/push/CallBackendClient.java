@@ -43,10 +43,12 @@ public final class CallBackendClient {
         public final String type;
         public final String status;
         public final String updateTime;
+        public final long createdAtMillis;
         CallData(String id, String callerUid, String calleeUid, String channel, String type,
-                 String status, String updateTime) {
+                 String status, String updateTime, long createdAtMillis) {
             this.id = id; this.callerUid = callerUid; this.calleeUid = calleeUid;
-            this.channel = channel; this.type = type; this.status = status; this.updateTime = updateTime;
+            this.channel = channel; this.type = type; this.status = status;
+            this.updateTime = updateTime; this.createdAtMillis = createdAtMillis;
         }
     }
 
@@ -84,7 +86,8 @@ public final class CallBackendClient {
                 stringField(fields, "channel"),
                 stringField(fields, "type"),
                 stringField(fields, "status"),
-                document.optString("updateTime", ""));
+                document.optString("updateTime", ""),
+                timestampField(fields, "createdAt"));
     }
 
     public static void setCallStatus(String idToken, String callId, String status,
@@ -167,6 +170,19 @@ public final class CallBackendClient {
     private static String stringField(JSONObject fields, String name) {
         JSONObject field = fields.optJSONObject(name);
         return field == null ? "" : field.optString("stringValue", "");
+    }
+
+    private static long timestampField(JSONObject fields, String name) {
+        JSONObject field = fields.optJSONObject(name);
+        String value = field == null ? "" : field.optString("timestampValue", "");
+        if (value.length() < 19) return 0L;
+        try {
+            SimpleDateFormat parser = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
+            parser.setTimeZone(TimeZone.getTimeZone("UTC"));
+            return parser.parse(value.substring(0, 19)).getTime();
+        } catch (Exception ignored) {
+            return 0L;
+        }
     }
 
     private static String nowIso() {
