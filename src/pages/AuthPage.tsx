@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   Loader2,
   Sun,
@@ -20,6 +21,7 @@ import {
 import { useTheme } from '@/contexts/ThemeContext';
 import { useToast } from '@/contexts/ToastContext';
 import { PWAInstallButton } from '@/components/ui/PWAInstallModal';
+import { QrLoginPanel } from '@/components/auth/QrLoginPanel';
 
 export const AuthPage: React.FC = () => {
   const { isDark, toggleTheme } = useTheme();
@@ -27,6 +29,7 @@ export const AuthPage: React.FC = () => {
 
   const [mode, setMode] = useState<'signin' | 'register' | 'reset'>('signin');
   const [busy, setBusy] = useState(false);
+  const [showQrLogin, setShowQrLogin] = useState(false);
 
   // Sign-In state
   const [email, setEmail] = useState('');
@@ -244,6 +247,9 @@ export const AuthPage: React.FC = () => {
                 </div>
 
                 {/* OAuth Providers (Google, GitHub, X/Twitter preserved) */}
+                {!Capacitor.isNativePlatform() && (
+                <button type="button" disabled={busy} onClick={() => setShowQrLogin(true)} className="w-full min-h-[46px] px-4 rounded-xl border border-violet-200 dark:border-violet-500/30 bg-violet-50 dark:bg-violet-500/10 text-violet-700 dark:text-violet-300 text-sm font-semibold flex items-center justify-center gap-2.5"><span>▦</span><span>Continue with QR code</span></button>
+                )}
                 <div className="space-y-2.5">
                   <button
                     type="button"
@@ -447,6 +453,8 @@ export const AuthPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {showQrLogin && <QrLoginPanel onClose={() => setShowQrLogin(false)} />}
 
       {/* Quiet Footer */}
       <footer className="max-w-7xl w-full mx-auto px-6 py-4 text-xs text-slate-500 dark:text-slate-500 flex flex-wrap items-center justify-between gap-4 border-t border-slate-200/70 dark:border-slate-800/60">

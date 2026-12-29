@@ -43,7 +43,9 @@
     "react-router-dom": "^7.18.5",
     "three": "^0.185.1",
     "vite": "^6.2.3",
-    "@capacitor/app": "^8.0.0"
+    "@capacitor/app": "^8.0.0",
+    "@zxing/browser": "^0.1.5",
+    "qrcode.react": "^4.2.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.5.2",
