@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - feat/native-kotlin-compose
+      - feat/cloudflare-qr-login
     paths:
       - "src/**"
       - "public/**"
