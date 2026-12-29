@@ -20,6 +20,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Validate Cloudflare Worker syntax
+        run: node --check cloudflare/worker-complete-replacement.js
       - name: TypeScript validation
         run: npm run lint
       - name: Production web build
