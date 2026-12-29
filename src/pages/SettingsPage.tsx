@@ -119,7 +119,6 @@ export const SettingsPage: React.FC = () => {
 
     return () => {
       active = false;
-      {Capacitor.isNativePlatform() && <div className="mb-5 rounded-2xl border border-violet-200 dark:border-violet-500/20 bg-violet-50 dark:bg-violet-500/5 p-4"><div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-900 dark:text-white">Link a browser with QR</h3><p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Scan a login code on your computer and approve it securely.</p></div><button type="button" onClick={() => setQrScannerOpen(true)} className="shrink-0 px-4 py-2.5 rounded-xl bg-violet-600 text-white text-sm font-semibold">Scan QR</button></div></div>}
     };
   }, []);
 
@@ -615,6 +614,7 @@ export const SettingsPage: React.FC = () => {
 
   return (
     <div className="space-y-4 pb-8">
+      {Capacitor.isNativePlatform() && <div className="mb-5 rounded-2xl border border-violet-200 dark:border-violet-500/20 bg-violet-50 dark:bg-violet-500/5 p-4"><div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-900 dark:text-white">Link a browser with QR</h3><p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Scan a login code on your computer and approve it securely.</p></div><button type="button" onClick={() => setQrScannerOpen(true)} className="shrink-0 px-4 py-2.5 rounded-xl bg-violet-600 text-white text-sm font-semibold">Scan QR</button></div></div>}
       {/* Page Header */}
       <div className="rounded-3xl bg-white dark:bg-[#11141D] border border-slate-200/85 dark:border-slate-800/85 p-5 shadow-xs">
         <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
