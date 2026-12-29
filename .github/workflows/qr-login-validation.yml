@@ -1,0 +1,26 @@
+name: Trendit QR Login Validation
+on:
+  push:
+    branches:
+      - feat/cloudflare-qr-login
+    paths:
+      - "src/**"
+      - "cloudflare/**"
+      - "package.json"
+      - ".github/workflows/qr-login-validation.yml"
+  workflow_dispatch:
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: TypeScript validation
+        run: npm run lint
+      - name: Production web build
+        run: npm run build:web
