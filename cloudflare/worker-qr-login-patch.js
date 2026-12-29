@@ -53,11 +53,19 @@ async function handleQrLogin(request, env, url) {
     const browserSecret = qrRandomToken(32);
     const expiresAt = Date.now() + 60000;
     try {
-      await createFirestoreRestDocument(env, await getGoogleAccessToken(env), qrChallengePath(challengeId), {
-        browserSecretHash: await qrSha256(browserSecret),
-        status: "pending", createdAt: Date.now(), expiresAt,
-        userUid: "", exchangedAt: 0
+      const accessToken = await getGoogleAccessToken(env);
+      const projectId = env.FIREBASE_PROJECT_ID || "trend-it-c7ea4";
+      const createUrl = "https://firestore.googleapis.com/v1/projects/" + projectId + "/databases/(default)/documents/" + qrChallengePath(challengeId);
+      const createResponse = await fetch(createUrl, {
+        method: "PATCH",
+        headers: { Authorization: "Bearer " + accessToken, "Content-Type": "application/json" },
+        body: JSON.stringify({ fields: Object.fromEntries(Object.entries({
+          browserSecretHash: await qrSha256(browserSecret),
+          status: "pending", createdAt: Date.now(), expiresAt,
+          userUid: "", exchangedAt: 0
+        }).map(([key, value]) => [key, encodeFirestoreValue(value)])) })
       });
+      if (!createResponse.ok) throw new Error("Could not persist QR challenge.");
       return json({ challengeId, browserSecret, expiresAt, qrText: "trendit://qr-login?challenge=" + challengeId });
     } catch (error) {
       console.error("QR challenge creation failed:", error);
