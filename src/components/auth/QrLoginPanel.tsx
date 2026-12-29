@@ -31,7 +31,7 @@ export const QrLoginPanel: React.FC<Props> = ({ onClose }) => {
           exchanging = true;
           setState('approved');
           try { await exchangeQrLoginChallenge(challenge.challengeId, challenge.browserSecret); setState('done'); }
-          catch (e: any) { if (active) { setError(e?.message || 'Could not finish sign-in.'); setState('expired'); } }
+          catch (e: any) { setError(e?.message || 'Could not finish sign-in.'); setState('expired'); }
         } else if (result.status !== 'pending') { setError('This QR request is no longer active.'); setState('expired'); }
       } catch (e: any) {
         if (active && /expired/i.test(e?.message || '')) { setError(e.message); setState('expired'); }
