@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import {
   Loader2,
   Sun,
@@ -246,7 +247,9 @@ export const AuthPage: React.FC = () => {
                 </div>
 
                 {/* OAuth Providers (Google, GitHub, X/Twitter preserved) */}
+                {!Capacitor.isNativePlatform() && (
                 <button type="button" disabled={busy} onClick={() => setShowQrLogin(true)} className="w-full min-h-[46px] px-4 rounded-xl border border-violet-200 dark:border-violet-500/30 bg-violet-50 dark:bg-violet-500/10 text-violet-700 dark:text-violet-300 text-sm font-semibold flex items-center justify-center gap-2.5"><span>▦</span><span>Continue with QR code</span></button>
+                )}
                 <div className="space-y-2.5">
                   <button
                     type="button"
