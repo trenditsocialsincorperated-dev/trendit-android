@@ -31,6 +31,8 @@ import { useToast } from '@/contexts/ToastContext';
 import { UserAvatar } from '@/components/ui/UserAvatar';
 import { PWAInstallButton } from '@/components/ui/PWAInstallModal';
 import { EditProfileModal } from '@/components/profile/EditProfileModal';
+import { QrLoginScanner } from '@/components/auth/QrLoginScanner';
+import { Capacitor } from '@capacitor/core';
 import { sendPasswordReset } from '@/services/authService';
 import {
   disableDevicePushNotifications,
@@ -66,6 +68,7 @@ export const SettingsPage: React.FC = () => {
   const { showToast } = useToast();
 
   const [editOpen, setEditOpen] = useState(false);
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
@@ -116,6 +119,7 @@ export const SettingsPage: React.FC = () => {
 
     return () => {
       active = false;
+      {Capacitor.isNativePlatform() && <div className="mb-5 rounded-2xl border border-violet-200 dark:border-violet-500/20 bg-violet-50 dark:bg-violet-500/5 p-4"><div className="flex items-center justify-between gap-3"><div><h3 className="font-semibold text-slate-900 dark:text-white">Link a browser with QR</h3><p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Scan a login code on your computer and approve it securely.</p></div><button type="button" onClick={() => setQrScannerOpen(true)} className="shrink-0 px-4 py-2.5 rounded-xl bg-violet-600 text-white text-sm font-semibold">Scan QR</button></div></div>}
     };
   }, []);
 
@@ -1339,6 +1343,7 @@ export const SettingsPage: React.FC = () => {
         </button>
       </section>
 
+      {qrScannerOpen && <QrLoginScanner onClose={() => setQrScannerOpen(false)} onApproved={() => { setQrScannerOpen(false); showToast('Browser sign-in approved.', 'success'); }} />}
       <EditProfileModal
         open={editOpen}
         onClose={() => setEditOpen(false)}
