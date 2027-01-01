@@ -5,7 +5,7 @@ on:
     branches:
       - feat/cloudflare-qr-login
     paths:
-      - .github/workflows/regenerate-bun-lock.yml
+      - bun.lock
 
 permissions:
   contents: write
