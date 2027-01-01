@@ -2767,6 +2767,12 @@ async function qrCreateCustomToken(env, uid) {
 }
 async function handleQrLogin(request, env, url) {
   const path = url.pathname;
+  const qrRoutes = ["/api/qr-login/create", "/api/qr-login/status", "/api/qr-login/approve", "/api/qr-login/exchange"];
+  console.log("[Trendit QR] Request received", { method: request.method, path });
+  if (qrRoutes.includes(path) && request.method !== "POST") {
+    console.warn("[Trendit QR] Rejected unsupported method", { method: request.method, path });
+    return json({ error: "Method not allowed. Use POST." }, 405);
+  }
   const projectId = env.FIREBASE_PROJECT_ID || "trend-it-c7ea4";
   if (path === "/api/qr-login/create" && request.method === "POST") {
     const challengeId = qrRandomToken(24);
@@ -2860,6 +2866,7 @@ async function handleQrLogin(request, env, url) {
 var index_default = {
   async fetch(request, env) {
     const url = new URL(request.url);
+    console.log("[Trendit Worker] Request received", { method: request.method, path: url.pathname });
     if (request.method === "OPTIONS" && (url.pathname.startsWith("/api/") || url.pathname.startsWith("/.netlify/functions/"))) {
       return new Response(null, {
         status: 204,
