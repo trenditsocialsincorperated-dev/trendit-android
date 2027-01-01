@@ -2,20 +2,39 @@ import { signInWithCustomToken, type User } from 'firebase/auth';
 import { auth } from '@/services/firebase';
 
 const QR_API = 'https://trendit-android.trenditsocialsincorperated.workers.dev/api/qr-login';
+const REQUEST_TIMEOUT_MS = 10000;
 
 async function qrRequest<T>(path: string, body: Record<string, unknown>, token?: string): Promise<T> {
-  const response = await fetch(QR_API + path, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: 'Bearer ' + token } : {}),
-    },
-    body: JSON.stringify(body),
-    cache: 'no-store',
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data?.error || 'QR sign-in request failed.');
-  return data as T;
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(QR_API + path, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data?.error || `QR sign-in service returned HTTP ${response.status}.`);
+    }
+    return data as T;
+  } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw new Error('QR sign-in service timed out. Please try again; if this keeps happening, the QR login Worker needs checking.');
+    }
+    if (error instanceof TypeError) {
+      throw new Error('Could not reach the QR sign-in service. Check your connection and try again.');
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeout);
+  }
 }
 
 export interface QrLoginChallenge {
