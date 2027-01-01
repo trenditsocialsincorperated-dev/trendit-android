@@ -27,3 +27,5 @@ Trendit stores native Android FCM registrations in `users/{uid}.fcmToken` and br
 ### Deployment
 
 Cloudflare Pages deployment settings determine which Git branch is used for production builds.
+
+<!-- Cloudflare Pages deployment trigger: 2027-01-01 -->
