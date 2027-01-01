@@ -23,3 +23,7 @@ View your app in AI Studio: https://ai.studio/apps/8227022b-03f3-4d1a-b8b0-29c20
 ### Push token storage
 
 Trendit stores native Android FCM registrations in `users/{uid}.fcmToken` and browser/PWA registrations in `users/{uid}.webFcmToken`. The social-push backend sends to both fields independently and removes only a token field that FCM reports as invalid. Do not merge these fields or clear one platform when disabling the other.
+
+### Deployment
+
+Cloudflare Pages deployment settings determine which Git branch is used for production builds.
